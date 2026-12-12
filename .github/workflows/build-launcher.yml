@@ -1,0 +1,80 @@
+name: Build launcher (LarpCeption, adapted from VODKA's)
+
+# The desktop launcher in launcher/ (Tauri): VODKA's launcher by skuza (GPL-3.0), adapted to drive
+# LarpCeption's bin\larp.exe. Every push to the `launcher` branch tests and builds it and attaches
+# larpception-launcher.exe and its SHA-256 to a prerelease tagged `launcher-<commit sha>`.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [launcher]
+
+permissions:
+  contents: write
+
+jobs:
+  build-launcher:
+    name: larpception-launcher.exe
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: launcher
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install pinned nightly toolchain (the repository's rust-toolchain.toml)
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: nightly-2026-12-07
+          targets: x86_64-pc-windows-msvc
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Interface (install, type-check, build, tests)
+        shell: cmd
+        run: |
+          call pnpm install --frozen-lockfile || exit /b 1
+          call pnpm build || exit /b 1
+          call pnpm test || exit /b 1
+
+      - name: Backend tests
+        shell: cmd
+        working-directory: launcher/src-tauri
+        run: cargo test --locked > ..\..\launcher-test-log.txt 2>&1 & type ..\..\launcher-test-log.txt & findstr /C:"test result: ok" ..\..\launcher-test-log.txt
+
+      - name: Build
+        shell: cmd
+        env:
+          LARPCEPTION_BUILD_ID: ${{ github.sha }}
+        run: call pnpm tauri build --no-bundle
+
+      - name: Report binary
+        shell: pwsh
+        working-directory: .
+        run: |
+          Copy-Item launcher/src-tauri/target/release/larp-launcher.exe larpception-launcher.exe
+          $f = Get-Item larpception-launcher.exe
+          $h = (Get-FileHash $f.FullName -Algorithm SHA256).Hash
+          "size = $($f.Length) bytes"; "sha256 = $h"
+          Set-Content -Path larpception-launcher.exe.sha256 -Value "$h  larpception-launcher.exe"
+
+      - name: Publish
+        if: always()
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: launcher-${{ github.sha }}
+          target_commitish: ${{ github.sha }}
+          name: Launcher ${{ github.sha }}
+          files: |
+            larpception-launcher.exe
+            larpception-launcher.exe.sha256
+            launcher-test-log.txt
+          fail_on_unmatched_files: false
+          prerelease: true

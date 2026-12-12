@@ -1,0 +1,88 @@
+/* LarpCeption launcher: Vice palette accents on top of the token system (theme.css).
+ * Only for the Vice preset; the other presets keep VODKA's monochrome look. */
+:root[data-theme="vice"] {
+  --vice-pink: #ff2e97;
+  --vice-orange: #ff7a45;
+  --vice-purple: #b026ff;
+  --vice-cyan: #00e5ff;
+  --vice-sunset: linear-gradient(90deg, var(--vice-pink) 0%, var(--vice-orange) 50%, var(--vice-cyan) 100%);
+}
+
+:root[data-theme="vice"] body {
+  background:
+    radial-gradient(1100px 520px at 88% -12%, rgba(255, 46, 151, 0.16), transparent 62%),
+    radial-gradient(900px 480px at -8% 108%, rgba(0, 229, 255, 0.11), transparent 60%),
+    var(--bg);
+}
+
+:root[data-theme="vice"] .wordmark-name {
+  background: var(--vice-sunset);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+  letter-spacing: 0.01em;
+}
+
+:root[data-theme="vice"] .wordmark-by {
+  background: var(--vice-cyan);
+  color: #0d0619;
+  border-color: transparent;
+}
+
+:root[data-theme="vice"] .page-title {
+  text-shadow: 0 0 28px rgba(255, 46, 151, 0.35);
+}
+
+:root[data-theme="vice"] .page-head::after {
+  content: "";
+  display: block;
+  height: 3px;
+  margin-top: 14px;
+  border-radius: 2px;
+  background: linear-gradient(90deg, var(--vice-pink), var(--vice-orange) 35%, var(--vice-purple) 70%, var(--vice-cyan));
+}
+
+:root[data-theme="vice"] .nav-item[aria-selected="true"] > svg {
+  color: var(--vice-cyan);
+}
+
+:root[data-theme="vice"] .btn.primary.btn-launch:not(.is-running) {
+  background: linear-gradient(90deg, var(--vice-pink), var(--vice-orange));
+  color: #ffffff;
+  border-color: transparent;
+  box-shadow: 0 6px 26px rgba(255, 46, 151, 0.38);
+}
+
+:root[data-theme="vice"] .btn.primary.btn-launch:not(.is-running):hover:not(:disabled) {
+  filter: brightness(1.1);
+}
+
+:root[data-theme="vice"] .rail-link.fluxer {
+  background: linear-gradient(90deg, #b026ff, #ff2e97);
+  color: #ffffff;
+  border-color: transparent;
+}
+
+:root[data-theme="vice"] .rail-link.kofi {
+  background: linear-gradient(90deg, #008fb3, #00c8e0);
+  color: #ffffff;
+  border-color: transparent;
+}
+
+:root[data-theme="vice"] .rail-link .rail-link-text small {
+  color: rgba(255, 255, 255, 0.82);
+}
+
+.rail-version {
+  cursor: default;
+}
+
+/* "LARPCEPTION" is longer than the wordmark the rail was drawn for. */
+.wordmark-name {
+  font-size: 20px;
+  font-stretch: 100%;
+  letter-spacing: 0;
+  line-height: 1;
+  white-space: nowrap;
+}
