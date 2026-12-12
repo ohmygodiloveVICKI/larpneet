@@ -197,7 +197,11 @@ unsafe fn convolve_partitions_soa_avx2(
             soa_cmac!(ar1, ai1, 8);
             soa_cmac!(ar2, ai2, 16);
             soa_cmac!(ar3, ai3, 24);
-            slot = if slot == 0 { num_partitions - 1 } else { slot - 1 };
+            slot = if slot == 0 {
+                num_partitions - 1
+            } else {
+                slot - 1
+            };
         }
         unsafe {
             _mm256_storeu_ps(arp.add(b), ar0);
@@ -323,8 +327,13 @@ struct ConvolutionState {
 impl ConvolutionState {
     /// Parses a partitioned frequency-domain IR for mono 1024-sample convolution.
     fn from_desc(desc: &StreamDesc) -> Option<Self> {
-        let (kind, frames, channels, ir_floats, ir) =
-            (desc.kind, desc.frames, desc.channels, desc.ir_floats, desc.ir);
+        let (kind, frames, channels, ir_floats, ir) = (
+            desc.kind,
+            desc.frames,
+            desc.channels,
+            desc.ir_floats,
+            desc.ir,
+        );
         if kind != CONVOLUTION || channels != 1 || frames != BLOCK_SIZE as u32 || ir.is_null() {
             return None;
         }
@@ -362,7 +371,15 @@ impl ConvolutionState {
     }
 
     fn process(&mut self, input: &[f32], output: &mut [f32], gains: [f32; 2]) {
-        self.fft_re[..BLOCK_SIZE].copy_from_slice(&input[..BLOCK_SIZE]);
+        // A sample that is not finite is silence: once in the spectra ring
+        // it would turn every output sample to NaN for as many blocks as the
+        // response has partitions.
+        for (d, &s) in self.fft_re[..BLOCK_SIZE]
+            .iter_mut()
+            .zip(&input[..BLOCK_SIZE])
+        {
+            *d = if s.is_finite() { s } else { 0.0 };
+        }
         self.fft_re[BLOCK_SIZE..].fill(0.0);
         self.fft_im.fill(0.0);
 
@@ -370,8 +387,10 @@ impl ConvolutionState {
 
         let head = self.ring_head;
         let head_offset = head * HALF_BINS;
-        self.ring_re[head_offset..head_offset + HALF_BINS].copy_from_slice(&self.fft_re[..HALF_BINS]);
-        self.ring_im[head_offset..head_offset + HALF_BINS].copy_from_slice(&self.fft_im[..HALF_BINS]);
+        self.ring_re[head_offset..head_offset + HALF_BINS]
+            .copy_from_slice(&self.fft_re[..HALF_BINS]);
+        self.ring_im[head_offset..head_offset + HALF_BINS]
+            .copy_from_slice(&self.fft_im[..HALF_BINS]);
 
         #[cfg(target_arch = "x86_64")]
         let used_avx2 = if has_avx2_fma() {
@@ -485,7 +504,10 @@ fn async_dsp_enabled() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
         let on = !matches!(
-            std::env::var("LARP_ASYNC_DSP").ok().as_deref().map(str::trim),
+            std::env::var("LARP_ASYNC_DSP")
+                .ok()
+                .as_deref()
+                .map(str::trim),
             Some("0" | "false" | "off" | "no")
         );
         tracing::info!(async_dsp = on, "audio DSP: execution mode selected");
@@ -567,7 +589,8 @@ fn ensure_dsp_thread() -> &'static DspWorker {
                         // `output` and `status` remain live until `XDspDeactivate` waits for `pending == false`.
                         unsafe {
                             let input = &*job.state.input_copy.get();
-                            let output = std::slice::from_raw_parts_mut(job.output as *mut f32, BLOCK_SIZE);
+                            let output =
+                                std::slice::from_raw_parts_mut(job.output as *mut f32, BLOCK_SIZE);
                             conv.process(&input[..], output, job.gains);
                             let status = &mut *(job.status as *mut Status);
                             std::ptr::write_volatile(&mut status.result, S_OK);
@@ -867,10 +890,10 @@ mod tests {
         for (i, &sample) in output.iter().enumerate() {
             let n = (BLOCK_SIZE + i) as f32;
             let gain = 0.25 + 0.5 * (i as f32 / BLOCK_SIZE as f32);
-            let expected =
-                2.0 * (2.0 * std::f32::consts::PI * 4.0 * n / FFT_SIZE as f32).cos()
-                    * IFFT_SCALE
-                    * gain;
+            let expected = 2.0
+                * (2.0 * std::f32::consts::PI * 4.0 * n / FFT_SIZE as f32).cos()
+                * IFFT_SCALE
+                * gain;
             assert!(
                 (sample - expected).abs() < 1e-5,
                 "sample {i}: got {sample}, expected {expected}"
@@ -955,10 +978,7 @@ mod tests {
             let desc = make_desc(kind, BLOCK_SIZE as u32, channels, &[]);
             let mut status_ptr = std::ptr::null();
             let mut stream = std::ptr::null_mut();
-            assert_eq!(
-                XDspActivate(dsp, &desc, &mut status_ptr, &mut stream),
-                S_OK
-            );
+            assert_eq!(XDspActivate(dsp, &desc, &mut status_ptr, &mut stream), S_OK);
             assert!(!status_ptr.is_null());
             assert!(!stream.is_null());
 
@@ -993,7 +1013,8 @@ mod tests {
         let mut re = [0.0f32; FFT_SIZE];
         let mut im = [0.0f32; FFT_SIZE];
         let orig_re: [f32; FFT_SIZE] = std::array::from_fn(|i| ((i * 17) as f32 * 0.031).sin());
-        let orig_im: [f32; FFT_SIZE] = std::array::from_fn(|i| ((i * 11) as f32 * 0.019).cos() * 0.5);
+        let orig_im: [f32; FFT_SIZE] =
+            std::array::from_fn(|i| ((i * 11) as f32 * 0.019).cos() * 0.5);
         re.copy_from_slice(&orig_re);
         im.copy_from_slice(&orig_im);
 
@@ -1003,7 +1024,10 @@ mod tests {
         for i in 0..FFT_SIZE {
             let err_re = (re[i] * inv_n - orig_re[i]).abs();
             let err_im = (im[i] * inv_n - orig_im[i]).abs();
-            assert!(err_re < 1e-4 && err_im < 1e-4, "roundtrip mismatch at {i}: {err_re}, {err_im}");
+            assert!(
+                err_re < 1e-4 && err_im < 1e-4,
+                "roundtrip mismatch at {i}: {err_re}, {err_im}"
+            );
         }
 
         // 3 partitions: process 5 blocks so ring_head wraps completely twice and exercises split_at.
@@ -1028,8 +1052,10 @@ mod tests {
             x_re[..BLOCK_SIZE].copy_from_slice(&input);
             fft(&mut x_re, &mut x_im, false);
             let head = step % partitions;
-            ref_ring_re[head * HALF_BINS..(head + 1) * HALF_BINS].copy_from_slice(&x_re[..HALF_BINS]);
-            ref_ring_im[head * HALF_BINS..(head + 1) * HALF_BINS].copy_from_slice(&x_im[..HALF_BINS]);
+            ref_ring_re[head * HALF_BINS..(head + 1) * HALF_BINS]
+                .copy_from_slice(&x_re[..HALF_BINS]);
+            ref_ring_im[head * HALF_BINS..(head + 1) * HALF_BINS]
+                .copy_from_slice(&x_im[..HALF_BINS]);
 
             x_re.fill(0.0);
             x_im.fill(0.0);
@@ -1058,6 +1084,40 @@ mod tests {
                     got[i]
                 );
             }
+        }
+    }
+
+    #[test]
+    fn non_finite_input_is_silence() {
+        let mut ir = vec![0.0f32; 2 * FFT_SIZE];
+        ir[2 * 4] = 1.0;
+        ir[FFT_SIZE + 2 * 7] = 0.5;
+        let desc = make_desc(CONVOLUTION, BLOCK_SIZE as u32, 1, &ir);
+        let mut dirty = ConvolutionState::from_desc(&desc).unwrap();
+        let mut clean = ConvolutionState::from_desc(&desc).unwrap();
+
+        let mut input = vec![0.0f32; BLOCK_SIZE];
+        input[0] = 1.0;
+        input[100] = 0.25;
+        let mut bad = input.clone();
+        bad[7] = f32::NAN;
+        bad[8] = f32::INFINITY;
+        bad[9] = f32::NEG_INFINITY;
+        let zeros = vec![0.0f32; BLOCK_SIZE];
+        let (mut a, mut b) = (vec![0.0f32; BLOCK_SIZE], vec![0.0f32; BLOCK_SIZE]);
+        // The block itself, then the blocks it stays in (the ring, for the
+        // second partition).
+        let blocks = [
+            (&bad, &input),
+            (&zeros, &zeros),
+            (&zeros, &zeros),
+            (&zeros, &zeros),
+        ];
+        for (block, (d, c)) in blocks.into_iter().enumerate() {
+            dirty.process(d, &mut a, [1.0, 1.0]);
+            clean.process(c, &mut b, [1.0, 1.0]);
+            assert!(a.iter().all(|s| s.is_finite()), "block {block}: not finite");
+            assert_eq!(a, b, "block {block}");
         }
     }
 }
