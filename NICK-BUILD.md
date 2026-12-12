@@ -1,7 +1,7 @@
 # Nick's build (branch `nick-zen5`)
 
 A build of LarpCeption (v2-avx2 line, `main` at `b1314c8`) for a Ryzen 7 9800X3D (Zen 5) and an RTX 4090.
-Built by `.github/workflows/build-nick.yml` when a `nick-*` tag is pushed.
+Built by `.github/workflows/build-nick.yml` on every push to this branch (release `nick-<commit>`).
 
 ## Changes
 

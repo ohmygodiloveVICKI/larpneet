@@ -7,13 +7,14 @@ name: Build (Nick - Zen 5 + PGO)
 # RUSTFLAGS with an explicit --target applies the Zen 5 flags to the shipped code only: build
 # scripts and proc macros stay on the runner's own CPU, which may not have AVX-512.
 #
-# Pushing a tag like `nick-v1` builds and attaches larp.exe, its SHA-256 and the build log to a
-# (pre)release of that tag. The log is attached even when the build fails.
+# Every push to the `nick-zen5` branch builds and attaches larp.exe, its SHA-256 and the build log
+# to a prerelease tagged `nick-<commit sha>` (the action makes the tag). The log is attached even
+# when the build fails.
 
 on:
   workflow_dispatch:
   push:
-    tags: ['nick-*']
+    branches: [nick-zen5]
 
 permissions:
   contents: write
@@ -62,9 +63,12 @@ jobs:
           Set-Content -Path larp.exe.sha256 -Value "$h  larp.exe"
 
       - name: Publish (exe, hash and build log)
-        if: always() && startsWith(github.ref, 'refs/tags/')
+        if: always()
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: nick-${{ github.sha }}
+          target_commitish: ${{ github.sha }}
+          name: Nick build ${{ github.sha }}
           files: |
             target/x86_64-pc-windows-msvc/release/larp.exe
             larp.exe.sha256
