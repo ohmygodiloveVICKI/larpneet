@@ -3433,23 +3433,28 @@ pub(crate) fn first_mip(view: &[u32]) -> u32 {
     }
 }
 
+/// On unless `LARP_TEXTURE_AT_CACHE` says `0`, `off`, `false` or `no` (this
+/// build turns the cache on by default: it avoids `PLACED_TEXTURES` mutex
+/// contention on repeated draws, with no visual change).
 fn parse_texture_at_cache(raw: Option<&str>) -> bool {
-    raw.map(str::trim).is_some_and(|v| {
-        v.eq_ignore_ascii_case("1")
-            || v.eq_ignore_ascii_case("on")
-            || v.eq_ignore_ascii_case("true")
-            || v.eq_ignore_ascii_case("yes")
+    !raw.map(str::trim).is_some_and(|v| {
+        v.eq_ignore_ascii_case("0")
+            || v.eq_ignore_ascii_case("off")
+            || v.eq_ignore_ascii_case("false")
+            || v.eq_ignore_ascii_case("no")
     })
 }
 
-/// Opt-in per-thread cache for [`texture_at`] (`LARP_TEXTURE_AT_CACHE`, default
-/// off / `0`; `1`/`on`/`true`/`yes` enables).
+/// Per-thread cache for [`texture_at`] (`LARP_TEXTURE_AT_CACHE`, default on;
+/// `0`/`off`/`false`/`no` disables).
 fn texture_at_cache_on() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| {
         let on = parse_texture_at_cache(std::env::var("LARP_TEXTURE_AT_CACHE").ok().as_deref());
         if on {
-            tracing::info!("resource: LARP_TEXTURE_AT_CACHE=1, per-thread texture_at cache enabled");
+            tracing::info!("resource: per-thread texture_at cache enabled (LARP_TEXTURE_AT_CACHE=0 turns it off)");
+        } else {
+            tracing::info!("resource: LARP_TEXTURE_AT_CACHE=0, per-thread texture_at cache disabled");
         }
         on
     })
@@ -3806,14 +3811,14 @@ mod texture_at_cache_tests {
     use super::*;
 
     #[test]
-    fn texture_at_cache_defaults_off_and_honors_enable_values() {
-        assert!(!parse_texture_at_cache(None));
-        assert!(!parse_texture_at_cache(Some("")));
+    fn texture_at_cache_defaults_on_and_honors_disable_values() {
+        assert!(parse_texture_at_cache(None));
+        assert!(parse_texture_at_cache(Some("")));
         assert!(!parse_texture_at_cache(Some("0")));
         assert!(!parse_texture_at_cache(Some("off")));
         assert!(!parse_texture_at_cache(Some("FALSE")));
         assert!(!parse_texture_at_cache(Some(" no ")));
-        assert!(!parse_texture_at_cache(Some("invalid")));
+        assert!(parse_texture_at_cache(Some("invalid")));
 
         assert!(parse_texture_at_cache(Some("1")));
         assert!(parse_texture_at_cache(Some("on")));

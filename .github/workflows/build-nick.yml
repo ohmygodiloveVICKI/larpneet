@@ -1,0 +1,73 @@
+name: Build (Nick - Zen 5 + PGO)
+
+# Nick's build of LarpCeption for a Ryzen 9000 CPU (Zen 5, AVX-512; built for a 9800X3D):
+# - Rust code generated for znver5, with std/core/alloc rebuilt for it (-Zbuild-std)
+# - C/C++ sources (libdeflate, D3D12MemAlloc, mimalloc...) built with /arch:AVX512
+# - the release profile (fat LTO, codegen-units = 1) and PGO from pgo/merged.profdata
+# RUSTFLAGS with an explicit --target applies the Zen 5 flags to the shipped code only: build
+# scripts and proc macros stay on the runner's own CPU, which may not have AVX-512.
+#
+# Pushing a tag like `nick-v1` builds and attaches larp.exe, its SHA-256 and the build log to a
+# (pre)release of that tag. The log is attached even when the build fails.
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['nick-*']
+
+permissions:
+  contents: write
+
+jobs:
+  build-nick:
+    name: larp.exe (Zen 5, fat LTO, PGO)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install pinned nightly toolchain (rust-src for -Zbuild-std)
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: nightly-2026-12-07
+          targets: x86_64-pc-windows-msvc
+          components: rust-src
+
+      - name: Configure Zen 5 + PGO
+        shell: pwsh
+        run: |
+          $pgo = (Join-Path $PWD 'pgo/merged.profdata').Replace('\', '/')
+          if (-not (Test-Path $pgo)) { throw "PGO profile not found: $pgo" }
+          if ($pgo.Contains(' ')) { throw "PGO path has a space: $pgo" }
+          Add-Content -Path $env:GITHUB_ENV -Value "RUSTFLAGS=-C target-cpu=znver5 -C profile-use=$pgo"
+          Add-Content -Path $env:GITHUB_ENV -Value "CFLAGS_x86_64_pc_windows_msvc=/arch:AVX512"
+          Add-Content -Path $env:GITHUB_ENV -Value "CXXFLAGS_x86_64_pc_windows_msvc=/arch:AVX512"
+          Get-Content $env:GITHUB_ENV
+
+      - name: Build
+        shell: cmd
+        run: |
+          cargo build --release -p larp --locked --target x86_64-pc-windows-msvc -Zbuild-std=std,panic_unwind > build-log.txt 2>&1
+          set BUILD_EXIT=%ERRORLEVEL%
+          type build-log.txt
+          exit /b %BUILD_EXIT%
+
+      - name: Report binary
+        shell: pwsh
+        run: |
+          $f = Get-Item target/x86_64-pc-windows-msvc/release/larp.exe
+          $h = (Get-FileHash $f.FullName -Algorithm SHA256).Hash
+          "size = $($f.Length) bytes"
+          "sha256 = $h"
+          Set-Content -Path larp.exe.sha256 -Value "$h  larp.exe"
+
+      - name: Publish (exe, hash and build log)
+        if: always() && startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            target/x86_64-pc-windows-msvc/release/larp.exe
+            larp.exe.sha256
+            build-log.txt
+          fail_on_unmatched_files: false
+          prerelease: true

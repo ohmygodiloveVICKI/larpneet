@@ -88,6 +88,72 @@ fn level_bias(first: f32, second: f32) -> f32 {
     sum.clamp(D3D12_MIP_LOD_BIAS_MIN, D3D12_MIP_LOD_BIAS_MAX)
 }
 
+/// The level of anisotropic filtering forced on the title's trilinear
+/// samplers (`LARP_FORCE_ANISO`), or `None` when that is off. Unset: 16.
+/// `0`, `1`, `off`, `false`, `no`: off. `2` to `16`: that level (above 16,
+/// 16). `on`, `true`, `yes` or anything else: 16.
+fn parse_forced_anisotropy(raw: Option<&str>) -> Option<u32> {
+    const DEFAULT: u32 = 16;
+    let Some(v) = raw.map(str::trim).filter(|v| !v.is_empty()) else {
+        return Some(DEFAULT);
+    };
+    if ["off", "false", "no"]
+        .iter()
+        .any(|o| v.eq_ignore_ascii_case(o))
+    {
+        return None;
+    }
+    match v.parse::<u32>() {
+        Ok(0 | 1) => None,
+        Ok(n) => Some(n.min(16)),
+        Err(_) => Some(DEFAULT),
+    }
+}
+
+fn forced_anisotropy() -> Option<u32> {
+    static LEVEL: std::sync::OnceLock<Option<u32>> = std::sync::OnceLock::new();
+    *LEVEL.get_or_init(|| {
+        let level = parse_forced_anisotropy(std::env::var("LARP_FORCE_ANISO").ok().as_deref());
+        match level {
+            Some(n) => tracing::info!(
+                "sampler: {n}x anisotropic filtering forced on the title's trilinear samplers (LARP_FORCE_ANISO=0 turns it off)"
+            ),
+            None => tracing::info!("sampler: forced anisotropic filtering off (LARP_FORCE_ANISO)"),
+        }
+        level
+    })
+}
+
+/// `desc` with anisotropic filtering at `level` where it is safe to raise:
+/// a standard (not comparing, not minimum or maximum) trilinear sampler over
+/// more than one level becomes anisotropic, and an anisotropic one below
+/// `level` is raised to it. Point, bilinear-only, comparison (shadow) and
+/// min/max samplers, and samplers held to one level, stay as the title made
+/// them, so lookups, depth reads and full-screen passes are untouched.
+fn upgraded(mut desc: D3D12_SAMPLER_DESC, level: u32) -> D3D12_SAMPLER_DESC {
+    /// `D3D12_FILTER_MIN_MAG_MIP_LINEAR`, with the standard reduction.
+    const TRILINEAR: i32 = 0x15;
+    /// `D3D12_FILTER_ANISOTROPIC`, with the standard reduction.
+    const ANISOTROPIC: i32 = 0x55;
+    let level = level.clamp(1, 16);
+    if desc.Filter.0 == TRILINEAR && desc.MaxLOD > desc.MinLOD {
+        desc.Filter = D3D12_FILTER(ANISOTROPIC);
+        desc.MaxAnisotropy = level;
+    } else if desc.Filter.0 == ANISOTROPIC && desc.MaxAnisotropy < level {
+        desc.MaxAnisotropy = level;
+    }
+    desc
+}
+
+/// The host sampler `desc`, with the forced anisotropic filtering of
+/// `LARP_FORCE_ANISO` applied (see [`upgraded`]).
+pub(crate) fn with_forced_anisotropy(desc: D3D12_SAMPLER_DESC) -> D3D12_SAMPLER_DESC {
+    match forced_anisotropy() {
+        Some(level) => upgraded(desc, level),
+        None => desc,
+    }
+}
+
 /// The console's sampler description (27 words): flags, magnification,
 /// minification, mip and depth filters, filter mode, three address modes,
 /// minimum and maximum LOD, LOD bias, secondary bias, anisotropy, its bias
@@ -112,7 +178,76 @@ pub(crate) fn console(words: &[u32; 27]) -> D3D12_SAMPLER_DESC {
 
 #[cfg(test)]
 mod tests {
-    use super::{console, level_bias};
+    use super::{console, level_bias, parse_forced_anisotropy, upgraded};
+    use windows::Win32::Graphics::Direct3D12::*;
+
+    fn sampler(filter: i32, min_lod: f32, max_lod: f32, anisotropy: u32) -> D3D12_SAMPLER_DESC {
+        D3D12_SAMPLER_DESC {
+            Filter: D3D12_FILTER(filter),
+            AddressU: D3D12_TEXTURE_ADDRESS_MODE(1),
+            AddressV: D3D12_TEXTURE_ADDRESS_MODE(1),
+            AddressW: D3D12_TEXTURE_ADDRESS_MODE(1),
+            MipLODBias: -0.5,
+            MaxAnisotropy: anisotropy,
+            ComparisonFunc: D3D12_COMPARISON_FUNC(1),
+            BorderColor: [0.0; 4],
+            MinLOD: min_lod,
+            MaxLOD: max_lod,
+        }
+    }
+
+    #[test]
+    fn trilinear_samplers_over_several_levels_become_anisotropic() {
+        let up = upgraded(sampler(0x15, 0.0, 13.0, 1), 16);
+        assert_eq!(up.Filter.0, 0x55);
+        assert_eq!(up.MaxAnisotropy, 16);
+        // Nothing else about the sampler changes.
+        assert_eq!(up.MipLODBias, -0.5);
+        assert_eq!((up.MinLOD, up.MaxLOD), (0.0, 13.0));
+        assert_eq!(up.AddressU.0, 1);
+    }
+
+    #[test]
+    fn anisotropic_samplers_are_only_ever_raised() {
+        assert_eq!(upgraded(sampler(0x55, 0.0, 13.0, 4), 16).MaxAnisotropy, 16);
+        assert_eq!(upgraded(sampler(0x55, 0.0, 13.0, 16), 8).MaxAnisotropy, 16);
+        assert_eq!(upgraded(sampler(0x55, 0.0, 13.0, 2), 99).MaxAnisotropy, 16);
+    }
+
+    #[test]
+    fn other_samplers_stay_as_the_title_made_them() {
+        for filter in [
+            0x00,  // point
+            0x14,  // bilinear, point mip
+            0x95,  // comparison trilinear (shadows)
+            0xD5,  // comparison anisotropic
+            0x115, // minimum trilinear
+            0x195, // maximum trilinear
+        ] {
+            let before = sampler(filter, 0.0, 13.0, 1);
+            let after = upgraded(before, 16);
+            assert_eq!(after.Filter.0, filter);
+            assert_eq!(after.MaxAnisotropy, 1);
+        }
+        // Held to one level: a full-screen pass or a render target read.
+        let single = upgraded(sampler(0x15, 0.0, 0.0, 1), 16);
+        assert_eq!(single.Filter.0, 0x15);
+        assert_eq!(single.MaxAnisotropy, 1);
+    }
+
+    #[test]
+    fn force_aniso_setting() {
+        assert_eq!(parse_forced_anisotropy(None), Some(16));
+        assert_eq!(parse_forced_anisotropy(Some("")), Some(16));
+        assert_eq!(parse_forced_anisotropy(Some("0")), None);
+        assert_eq!(parse_forced_anisotropy(Some("1")), None);
+        assert_eq!(parse_forced_anisotropy(Some(" off ")), None);
+        assert_eq!(parse_forced_anisotropy(Some("FALSE")), None);
+        assert_eq!(parse_forced_anisotropy(Some("no")), None);
+        assert_eq!(parse_forced_anisotropy(Some("8")), Some(8));
+        assert_eq!(parse_forced_anisotropy(Some("64")), Some(16));
+        assert_eq!(parse_forced_anisotropy(Some("on")), Some(16));
+    }
 
     fn described(first: f32, second: f32) -> [u32; 27] {
         let mut words = [0u32; 27];

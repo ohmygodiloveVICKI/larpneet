@@ -2985,23 +2985,28 @@ fn typeless_as_float(format: DXGI_FORMAT) -> Option<DXGI_FORMAT> {
     })
 }
 
+/// On unless `LARP_COPY_MEMO` says `0`, `off`, `false` or `no` (this build turns
+/// the memo on by default: it cuts lock contention on the recording threads,
+/// with no visual change).
 fn parse_copy_memo(raw: Option<&str>) -> bool {
-    raw.map(str::trim).is_some_and(|v| {
-        v.eq_ignore_ascii_case("1")
-            || v.eq_ignore_ascii_case("on")
-            || v.eq_ignore_ascii_case("true")
-            || v.eq_ignore_ascii_case("yes")
+    !raw.map(str::trim).is_some_and(|v| {
+        v.eq_ignore_ascii_case("0")
+            || v.eq_ignore_ascii_case("off")
+            || v.eq_ignore_ascii_case("false")
+            || v.eq_ignore_ascii_case("no")
     })
 }
 
-/// Whether opt-in per-list thread-local buffer copy memoization (`find_in_list`)
-/// is enabled (`LARP_COPY_MEMO`, default off / `0`; `1`/`on`/`true`/`yes` enables).
+/// Whether per-list thread-local buffer copy memoization (`find_in_list`) is
+/// enabled (`LARP_COPY_MEMO`, default on; `0`/`off`/`false`/`no` disables).
 pub(crate) fn copy_memo() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| {
         let on = parse_copy_memo(std::env::var("LARP_COPY_MEMO").ok().as_deref());
         if on {
-            tracing::info!("descriptor: LARP_COPY_MEMO=1, per-list weak shadow copy memo enabled");
+            tracing::info!("descriptor: per-list weak shadow copy memo enabled (LARP_COPY_MEMO=0 turns it off)");
+        } else {
+            tracing::info!("descriptor: LARP_COPY_MEMO=0, per-list weak shadow copy memo disabled");
         }
         on
     })
@@ -4021,13 +4026,14 @@ fn make_into(view: &View, at: D3D12_CPU_DESCRIPTOR_HANDLE, sink: KeepSink<'_>) -
                     .cast::<D3D12_SAMPLER_DESC>()
                     .read_unaligned()
             };
+            let desc = crate::sampler::with_forced_anisotropy(desc);
             // SAFETY: a slot of our sampler heap.
             unsafe { device.CreateSampler(&desc, at) };
             sink.keep_owned(None);
             Some(0)
         }
         View::ConsoleSampler(words) => {
-            let desc = crate::sampler::console(words);
+            let desc = crate::sampler::with_forced_anisotropy(crate::sampler::console(words));
             // SAFETY: a slot of our sampler heap.
             unsafe { device.CreateSampler(&desc, at) };
             sink.keep_owned(None);
@@ -5166,14 +5172,14 @@ mod tests {
     }
 
     #[test]
-    fn copy_memo_defaults_off_and_honors_enable_values() {
-        assert!(!parse_copy_memo(None));
-        assert!(!parse_copy_memo(Some("")));
+    fn copy_memo_defaults_on_and_honors_disable_values() {
+        assert!(parse_copy_memo(None));
+        assert!(parse_copy_memo(Some("")));
         assert!(!parse_copy_memo(Some("0")));
         assert!(!parse_copy_memo(Some("off")));
         assert!(!parse_copy_memo(Some("FALSE")));
         assert!(!parse_copy_memo(Some(" no ")));
-        assert!(!parse_copy_memo(Some("invalid")));
+        assert!(parse_copy_memo(Some("invalid")));
 
         assert!(parse_copy_memo(Some("1")));
         assert!(parse_copy_memo(Some("on")));
