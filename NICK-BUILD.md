@@ -42,5 +42,12 @@ Built by `.github/workflows/build-nick.yml` on every push to this branch (releas
   (VODKA's default: a slower rebuild each frame for faster rays). Unset keeps LarpCeption's
   `PREFER_FAST_BUILD`; `0` keeps the title's own flags. Which is faster depends on the GPU.
 
+### Measuring
+- `LARP_HITCH_MS` (default 60, `0` off): a `hitch:` line in `play.log` the moment two presents are that
+  far apart, with the pipelines being made then.
+- With `LARP_CARD_TIMES=1` (upstream's sums of the card's time by program and pipeline) the card's
+  clock line (idle behind the submitting thread, waits between the two queues) is logged in release
+  builds too.
+
 ## License
 GPL-3.0-or-later, like the project. Publishing builds of this means publishing this source too.

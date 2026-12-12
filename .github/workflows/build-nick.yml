@@ -38,7 +38,7 @@ jobs:
       - name: Unit tests for this build's changes
         shell: cmd
         run: |
-          cargo test -p larp-gpu --lib --locked -- sampler:: tlas_preference opt_out_flags copy_memo texture_at_cache > test-log.txt 2>&1
+          cargo test -p larp-gpu --lib --locked -- sampler:: tlas_preference opt_out_flags copy_memo texture_at_cache hitch_ms > test-log.txt 2>&1
           if errorlevel 1 goto done
           cargo test -p larp-hle --lib --locked -- audio:: apu:: dsp:: waits:: >> test-log.txt 2>&1
           if errorlevel 1 goto done

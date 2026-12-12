@@ -1797,7 +1797,13 @@ fn card_clock_line(frames: f64, ms: f64) -> Option<f64> {
         return None;
     }
     let busy = if ms > 0.0 { (100.0 * (1.0 - idle / ms)).clamp(0.0, 100.0) } else { 0.0 };
-    tracing::debug!(
+    // With the card's times asked for (`LARP_CARD_TIMES`) the line is said in release builds too.
+    macro_rules! clock_say {
+        ($($t:tt)*) => {
+            if crate::cardzones::times() { tracing::info!($($t)*) } else { tracing::debug!($($t)*) }
+        };
+    }
+    clock_say!(
         "the card's clock per frame: nothing of ours queued {idle:.1} ms (the card about {:.0}% busy by this count), \
          {behind:.1} ms of that while the submitting thread was working (the card idle behind us), the rest while the title \
          had not submitted; the submitting thread stood waiting for the card {stood:.1} ms; both host queues had \
@@ -14818,6 +14824,43 @@ impl Plots {
 
 /// The frame rate, shown in the window's caption every second and logged
 /// every few seconds.
+/// The least time between two presents, in milliseconds, that is logged as a hitch when it
+/// happens (`LARP_HITCH_MS`): unset, empty or not a number, 60; `0` or `off`, none.
+fn parse_hitch_ms(raw: Option<&str>) -> Option<u32> {
+    const DEFAULT: u32 = 60;
+    let Some(v) = raw.map(str::trim).filter(|v| !v.is_empty()) else {
+        return Some(DEFAULT);
+    };
+    if v.eq_ignore_ascii_case("off") {
+        return None;
+    }
+    match v.parse::<u32>() {
+        Ok(0) => None,
+        Ok(n) => Some(n),
+        Err(_) => Some(DEFAULT),
+    }
+}
+
+fn hitch_ms() -> Option<u32> {
+    static LEAST: OnceLock<Option<u32>> = OnceLock::new();
+    *LEAST.get_or_init(|| parse_hitch_ms(std::env::var("LARP_HITCH_MS").ok().as_deref()))
+}
+
+#[cfg(test)]
+mod hitch_tests {
+    use super::parse_hitch_ms;
+
+    #[test]
+    fn hitch_ms_setting() {
+        assert_eq!(parse_hitch_ms(None), Some(60));
+        assert_eq!(parse_hitch_ms(Some("")), Some(60));
+        assert_eq!(parse_hitch_ms(Some("junk")), Some(60));
+        assert_eq!(parse_hitch_ms(Some(" 100 ")), Some(100));
+        assert_eq!(parse_hitch_ms(Some("0")), None);
+        assert_eq!(parse_hitch_ms(Some("OFF")), None);
+    }
+}
+
 struct Meter {
     since: std::time::Instant,
     frames: u32,
@@ -14896,6 +14939,15 @@ impl Meter {
         } else {
             0
         };
+        if let Some(least) = hitch_ms()
+            && interval_us >= least.saturating_mul(1000)
+        {
+            tracing::info!(
+                "hitch: {:.1} ms between two presents ({} pipelines being made)",
+                f64::from(interval_us) / 1e3,
+                crate::pipeline::making()
+            );
+        }
         let total_drawn = crate::draw::drawn();
         if let Some(cb) = ON_FRAME_PRESENT.get() {
             cb(interval_us, total_drawn);
