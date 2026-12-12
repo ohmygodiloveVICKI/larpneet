@@ -15,6 +15,8 @@ Built by `.github/workflows/build-nick.yml` on every push to this branch (releas
   less lock contention on the recording threads. `LARP_COPY_MEMO=0` turns it off.
 - `LARP_TEXTURE_AT_CACHE` on by default (was opt-in): per-thread cache for `texture_at`,
   avoids `PLACED_TEXTURES` mutex contention on repeated draws. `LARP_TEXTURE_AT_CACHE=0` turns it off.
+- Upstream notes both were tested on Linux (Proton) only; both are CPU-side lookups with no
+  platform code. Turn them off first if textures ever look wrong.
 
 ### Graphics
 - Forced anisotropic filtering, 16x by default (`LARP_FORCE_ANISO`, `crates/larp-gpu/src/sampler.rs`):
@@ -24,6 +26,13 @@ Built by `.github/workflows/build-nick.yml` on every push to this branch (releas
   Applies to samplers created at run time (`View::Sampler`, `View::ConsoleSampler`); the samplers
   baked into translated shaders are untouched, so no shader or pipeline cache changes.
   `LARP_FORCE_ANISO=0` turns it off; `2`..`16` sets the level.
+- `play.log` names each kind of sampler the title asks for once per run (`sampler: first of this
+  kind`): the filter and anisotropy the title chose, and what the host made of it.
+
+### Ray tracing (A/B option)
+- `LARP_RT_FAST_BUILD_TLAS=trace` builds top-level acceleration structures with `PREFER_FAST_TRACE`
+  (VODKA's default: a slower rebuild each frame for faster rays). Unset keeps LarpCeption's
+  `PREFER_FAST_BUILD`; `0` keeps the title's own flags. Which is faster depends on the GPU.
 
 ## License
 GPL-3.0-or-later, like the project. Publishing builds of this means publishing this source too.

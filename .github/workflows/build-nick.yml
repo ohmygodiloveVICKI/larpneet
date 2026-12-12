@@ -34,6 +34,15 @@ jobs:
           targets: x86_64-pc-windows-msvc
           components: rust-src
 
+      # Before the Zen 5 flags are set: the tests run on the runner's own CPU.
+      - name: Unit tests for this build's changes
+        shell: cmd
+        run: |
+          cargo test -p larp-gpu --lib --locked -- sampler:: tlas_preference opt_out_flags copy_memo texture_at_cache > test-log.txt 2>&1
+          set TEST_EXIT=%ERRORLEVEL%
+          type test-log.txt
+          exit /b %TEST_EXIT%
+
       - name: Configure Zen 5 + PGO
         shell: pwsh
         run: |
@@ -73,5 +82,6 @@ jobs:
             target/x86_64-pc-windows-msvc/release/larp.exe
             larp.exe.sha256
             build-log.txt
+            test-log.txt
           fail_on_unmatched_files: false
           prerelease: true

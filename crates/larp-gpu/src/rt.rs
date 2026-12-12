@@ -3653,17 +3653,37 @@ fn parse_opt_out(value: Option<&str>) -> bool {
     !value.is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false" | "no"))
 }
 
-/// Force `PREFER_FAST_BUILD` (clearing `PREFER_FAST_TRACE`) on top-level
-/// acceleration structures (`LARP_RT_FAST_BUILD_TLAS`, default ON; `0` disables):
-/// applied in [`traversal_flags`] so `prebuild` and `build` agree on TLAS and scratch sizes.
-fn fast_build_tlas() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| {
-        let on = parse_opt_out(std::env::var("LARP_RT_FAST_BUILD_TLAS").ok().as_deref());
-        if on {
-            tracing::info!("ray tracing: TLAS PREFER_FAST_BUILD enabled (LARP_RT_FAST_BUILD_TLAS=0 to disable)");
-        }
-        on
+/// What top-level acceleration structures are built for (`LARP_RT_FAST_BUILD_TLAS`):
+/// default and any other value `PREFER_FAST_BUILD` (clearing `PREFER_FAST_TRACE`);
+/// `trace` the opposite, `PREFER_FAST_TRACE` (VODKA's choice: a slower rebuild each
+/// frame for faster rays); `0`/`off`/`false`/`no` the title's own flags. Applied in
+/// [`traversal_flags`] so `prebuild` and `build` agree on TLAS and scratch sizes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TlasPreference {
+    FastBuild,
+    FastTrace,
+    Title,
+}
+
+fn parse_tlas_preference(value: Option<&str>) -> TlasPreference {
+    let value = value.map(|v| v.trim().to_ascii_lowercase());
+    match value.as_deref() {
+        Some("trace" | "fast_trace" | "fast-trace") => TlasPreference::FastTrace,
+        Some("0" | "off" | "false" | "no") => TlasPreference::Title,
+        _ => TlasPreference::FastBuild,
+    }
+}
+
+fn tlas_preference() -> TlasPreference {
+    static PREFERENCE: OnceLock<TlasPreference> = OnceLock::new();
+    *PREFERENCE.get_or_init(|| {
+        let preference =
+            parse_tlas_preference(std::env::var("LARP_RT_FAST_BUILD_TLAS").ok().as_deref());
+        tracing::info!(
+            ?preference,
+            "ray tracing: top-level structures built for this (LARP_RT_FAST_BUILD_TLAS: on, trace, 0)"
+        );
+        preference
     })
 }
 
@@ -3677,7 +3697,11 @@ fn traversal_flags(top: bool, flags: u32) -> u32 {
     const FAST_BUILD: u32 = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_BUILD.0 as u32;
     const FAST_TRACE: u32 = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_TRACE.0 as u32;
     if top {
-        return if fast_build_tlas() { (flags & !FAST_TRACE) | FAST_BUILD } else { flags };
+        return match tlas_preference() {
+            TlasPreference::FastBuild => (flags & !FAST_TRACE) | FAST_BUILD,
+            TlasPreference::FastTrace => (flags & !FAST_BUILD) | FAST_TRACE,
+            TlasPreference::Title => flags,
+        };
     }
     static PREFER_STATIC: OnceLock<bool> = OnceLock::new();
     if flags & UPDATE != 0 {
@@ -7209,6 +7233,20 @@ mod live_parts_tests {
         assert!(parse_opt_out(Some(" on ")));
         for off in [Some("0"), Some("off"), Some("FALSE"), Some("no")] {
             assert!(!parse_opt_out(off), "{off:?}");
+        }
+    }
+
+    #[test]
+    fn tlas_preference_defaults_to_fast_build_and_offers_trace() {
+        use super::{TlasPreference, parse_tlas_preference};
+        assert_eq!(parse_tlas_preference(None), TlasPreference::FastBuild);
+        assert_eq!(parse_tlas_preference(Some("1")), TlasPreference::FastBuild);
+        assert_eq!(parse_tlas_preference(Some("junk")), TlasPreference::FastBuild);
+        for trace in ["trace", " TRACE ", "fast_trace", "fast-trace"] {
+            assert_eq!(parse_tlas_preference(Some(trace)), TlasPreference::FastTrace, "{trace:?}");
+        }
+        for off in ["0", "off", "FALSE", "no"] {
+            assert_eq!(parse_tlas_preference(Some(off)), TlasPreference::Title, "{off:?}");
         }
     }
 

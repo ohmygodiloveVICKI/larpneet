@@ -148,10 +148,38 @@ fn upgraded(mut desc: D3D12_SAMPLER_DESC, level: u32) -> D3D12_SAMPLER_DESC {
 /// The host sampler `desc`, with the forced anisotropic filtering of
 /// `LARP_FORCE_ANISO` applied (see [`upgraded`]).
 pub(crate) fn with_forced_anisotropy(desc: D3D12_SAMPLER_DESC) -> D3D12_SAMPLER_DESC {
-    match forced_anisotropy() {
+    let out = match forced_anisotropy() {
         Some(level) => upgraded(desc, level),
         None => desc,
+    };
+    note_first_of_kind(&desc, &out);
+    out
+}
+
+/// Index of a sampler kind (its filter and anisotropy) in [`note_first_of_kind`]'s
+/// table, or `None` for a filter outside the D3D12 range.
+fn kind_index(desc: &D3D12_SAMPLER_DESC) -> Option<usize> {
+    let filter = usize::try_from(desc.Filter.0).ok().filter(|f| *f < 0x200)?;
+    Some(filter * 17 + desc.MaxAnisotropy.min(16) as usize)
+}
+
+/// Logs each kind of sampler (filter and anisotropy) the title asks for, once
+/// per run, with what the host made of it: which filtering the title chose
+/// before `LARP_FORCE_ANISO` changed anything.
+fn note_first_of_kind(asked: &D3D12_SAMPLER_DESC, made: &D3D12_SAMPLER_DESC) {
+    use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+    static SEEN: [AtomicBool; 0x200 * 17] = [const { AtomicBool::new(false) }; 0x200 * 17];
+    let Some(i) = kind_index(asked) else { return };
+    if SEEN[i].load(Relaxed) || SEEN[i].swap(true, Relaxed) {
+        return;
     }
+    tracing::info!(
+        asked_filter = format_args!("{:#x}", asked.Filter.0),
+        asked_aniso = asked.MaxAnisotropy,
+        made_filter = format_args!("{:#x}", made.Filter.0),
+        made_aniso = made.MaxAnisotropy,
+        "sampler: first of this kind (0x15 trilinear, 0x55 anisotropic, 0x14 bilinear, 0x0 point)"
+    );
 }
 
 /// The console's sampler description (27 words): flags, magnification,
@@ -178,7 +206,7 @@ pub(crate) fn console(words: &[u32; 27]) -> D3D12_SAMPLER_DESC {
 
 #[cfg(test)]
 mod tests {
-    use super::{console, level_bias, parse_forced_anisotropy, upgraded};
+    use super::{console, kind_index, level_bias, parse_forced_anisotropy, upgraded};
     use windows::Win32::Graphics::Direct3D12::*;
 
     fn sampler(filter: i32, min_lod: f32, max_lod: f32, anisotropy: u32) -> D3D12_SAMPLER_DESC {
@@ -247,6 +275,15 @@ mod tests {
         assert_eq!(parse_forced_anisotropy(Some("8")), Some(8));
         assert_eq!(parse_forced_anisotropy(Some("64")), Some(16));
         assert_eq!(parse_forced_anisotropy(Some("on")), Some(16));
+    }
+
+    #[test]
+    fn sampler_kinds_index_within_the_table() {
+        assert_eq!(kind_index(&sampler(0x15, 0.0, 13.0, 0)), Some(0x15 * 17));
+        assert_eq!(kind_index(&sampler(0x55, 0.0, 13.0, 8)), Some(0x55 * 17 + 8));
+        assert_eq!(kind_index(&sampler(0x1d5, 0.0, 13.0, 99)), Some(0x1d5 * 17 + 16));
+        assert_eq!(kind_index(&sampler(0x200, 0.0, 13.0, 1)), None);
+        assert_eq!(kind_index(&sampler(-1, 0.0, 13.0, 1)), None);
     }
 
     fn described(first: f32, second: f32) -> [u32; 27] {
