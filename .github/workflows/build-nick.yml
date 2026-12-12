@@ -38,11 +38,11 @@ jobs:
       - name: Unit tests for this build's changes
         shell: cmd
         run: |
-          cargo test -p larp-gpu --lib --locked -- sampler:: tlas_preference opt_out_flags copy_memo texture_at_cache > test-log.txt 2>&1
+          cargo test -p larp-gpu --lib --locked -- sampler:: tlas_preference opt_out_flags copy_memo texture_at_cache hitch_ms > test-log.txt 2>&1
           if errorlevel 1 goto done
           cargo test -p larp-hle --lib --locked -- audio:: apu:: dsp:: waits:: >> test-log.txt 2>&1
           if errorlevel 1 goto done
-          cargo test -p larp-shader --lib --locked -- sites rayquery >> test-log.txt 2>&1
+          cargo test -p larp-shader --lib --locked -- sites rayquery by_hash >> test-log.txt 2>&1
           :done
           set TEST_EXIT=%ERRORLEVEL%
           type test-log.txt
@@ -77,7 +77,7 @@ jobs:
           Set-Content -Path larp.exe.sha256 -Value "$h  larp.exe"
           $sr = 'target/shader-replace'
           if (-not (Test-Path $sr)) { throw "no compiled replacement shaders at $sr" }
-          "replacement shaders: $((Get-ChildItem $sr -File).Count) files"
+          "replacement shaders: $((Get-ChildItem $sr -File -Recurse).Count) files"
           Compress-Archive -Path "$sr/*" -DestinationPath shader-replace.zip -Force
 
       - name: Publish (exe, hash and build log)

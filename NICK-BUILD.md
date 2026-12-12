@@ -29,10 +29,25 @@ Built by `.github/workflows/build-nick.yml` on every push to this branch (releas
 - `play.log` names each kind of sampler the title asks for once per run (`sampler: first of this
   kind`): the filter and anisotropy the title chose, and what the host made of it.
 
+### Visual fixes from recompdev/tequila v0.2.0
+- `shaders/replace/96ccb14ef981fd85.compute.hlsl`: the pre-branch ballot reused at both denoise
+  record counts (larp#3958). On this branch (`nick-zen5-rt`) that replacement is gone: upstream's
+  site tables translate the program itself.
+- `by_hash/whole.rs` + `idle_lds_reads.rs`: `WaveWide` for 0x2620618869072a85 and 0xeb9a057a81d18c42
+  (vodka#468: 16 x 16 blocks in RT local shadows on NVIDIA). Per-program cache keys: only these two
+  programs translate again.
+
 ### Ray tracing (A/B option)
 - `LARP_RT_FAST_BUILD_TLAS=trace` builds top-level acceleration structures with `PREFER_FAST_TRACE`
   (VODKA's default: a slower rebuild each frame for faster rays). Unset keeps LarpCeption's
   `PREFER_FAST_BUILD`; `0` keeps the title's own flags. Which is faster depends on the GPU.
+
+### Measuring
+- `LARP_HITCH_MS` (default 60, `0` off): a `hitch:` line in `play.log` the moment two presents are that
+  far apart, with the pipelines being made then.
+- With `LARP_CARD_TIMES=1` (upstream's sums of the card's time by program and pipeline) the card's
+  clock line (idle behind the submitting thread, waits between the two queues) is logged in release
+  builds too.
 
 ## License
 GPL-3.0-or-later, like the project. Publishing builds of this means publishing this source too.
