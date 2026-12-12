@@ -9,7 +9,7 @@
 //   SHIFT_MASK=2097151u, MAX_BYTE=2147483584u.
 
 #include "view_heap_layout.hlsli"
-cbuffer UserData : register(b0, space0) { uint4 ud[3]; };
+cbuffer UserData : register(b0, space0) { uint4 ud[3]; }; // ud[2].z: USER_ZERO (dword 10)
 
 ByteAddressBuffer table_lists : register(t252, space1);
 ByteAddressBuffer view_shifts : register(t253, space1);
@@ -109,8 +109,13 @@ struct PSOutput {
 };
 
 PSOutput main(PSInput stage_input) {
-    uint tbl_a = ud[2].x;
-    uint tbl_b = ud[2].y;
+    // NVIDIA (#2811): a pixel program drawn behind a mesh shader read stale root constants when it read them at
+    // fixed rows (another draw's tables and offsets: foliage popping in and out, wrong shadows). As the
+    // translation does in every graphics stage, each row is read as row + USER_ZERO, a user-data dword the
+    // host sets to 0 on NVIDIA (interface `Other(266)`, dword 10 here), read itself at its fixed row.
+    uint user_zero = ud[2].z;
+    uint tbl_a = ud[2u + user_zero].x;
+    uint tbl_b = ud[2u + user_zero].y;
     float2 uv = stage_input.tc0.xy;
     float tc0_z = stage_input.tc0.z;
     float tc1 = stage_input.tc1;

@@ -4,7 +4,7 @@
 //   - 78a7a69c077ecfdc (LARP_SHEEN_FUZZ = 1): PBR with Charlie sheen and fuzz
 //
 // Interface (matches the translated console pixel shaders):
-//   - Root constants b0 space0 (12 dwords: ud2.x = table0, ud2.y = table1)
+//   - Root constants b0 space0 (16 dwords: ud[2].x = table0, ud[2].y = table1, ud[3].w = USER_ZERO)
 //   - Host descriptor tables t252 (slot table) and t253 (raw view shifts) space1
 //   - Immediate samplers s0..s4 space0
 //   - Input: SV_Position; Outputs: SV_Target0 (float4), SV_Target1 (uint)
@@ -33,12 +33,11 @@
 #define LARP_SHEEN_FUZZ 0
 #endif
 
-// Interface: user data b0 space0 12 dwords
-//   [dword 8 (ud2.x): table0 byte offset * 8; dword 9 (ud2.y): table1 byte offset * 8]
+// Interface: user data b0 space0 16 dwords (an NVIDIA host's)
+//   [dword 8 (ud[2].x): table0 byte offset * 8; dword 9 (ud[2].y): table1 byte offset * 8;
+//    dword 15 (ud[3].w): USER_ZERO]
 cbuffer RootCB : register(b0, space0) {
-    uint4 ud0;
-    uint4 ud1;
-    uint4 ud2;
+    uint4 ud[4]; // ud[2].x, .y: the tables; ud[3].w: USER_ZERO (dword 15)
 };
 
 ByteAddressBuffer t_views  : register(t252, space1);
@@ -419,6 +418,12 @@ static void eval_pbr_brdf(
 }
 
 PSOut main(float4 sv_pos : SV_Position) {
+    // NVIDIA (#2811): a pixel program drawn behind a mesh shader read stale root constants when it read them at
+    // fixed rows (another draw's tables and offsets: foliage popping in and out, wrong shadows). As the
+    // translation does in every graphics stage, each row is read as row + USER_ZERO, a user-data dword the
+    // host sets to 0 on NVIDIA (interface `Other(266)`, dword 15 here), read itself at its fixed row.
+    const uint user_zero = ud[3].w;
+    const uint4 ud2 = ud[2u + user_zero];
     const uint t0 = ud2.x;
     const uint t1 = ud2.y;
 

@@ -18,7 +18,7 @@
 
 cbuffer UserData : register(b0, space0)
 {
-    uint4 ud[4]; // ud[2].x = table A (dw8), ud[2].y = table B (dw9), ud[3].z = index offset (dw14)
+    uint4 ud[5]; // ud[2].x = table A (dw8), ud[2].y = table B (dw9), ud[3].z = index offset (dw14), ud[4].y = USER_ZERO (dw17)
 };
 
 ByteAddressBuffer t_tables : register(t252, space1);
@@ -53,9 +53,14 @@ struct PSInput
 
 void main(PSInput input)
 {
-    uint tableA  = ud[2].x;
-    uint tableB  = ud[2].y;
-    uint raw_idx = ud[3].z;
+    // NVIDIA (#2811): a pixel program drawn behind a mesh shader read stale root constants when it
+    // read them at fixed rows (another draw's material offset: the wrong alpha texture, foliage popping
+    // in and out). As the translation does, every row is read as row + USER_ZERO, a user-data dword the
+    // host sets to 0 on NVIDIA (interface `Other(266)`, dword 17 here), read itself at its fixed row.
+    uint user_zero = ud[4].y;
+    uint tableA  = ud[2u + user_zero].x;
+    uint tableB  = ud[2u + user_zero].y;
+    uint raw_idx = ud[3u + user_zero].z;
 
     // A +0x740 (1856 B): bindless texture slot at byte offset raw_idx
     uint tex_word = load_raw_dword(tableA, 1856u, raw_idx);

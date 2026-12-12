@@ -10,7 +10,7 @@
 //   NULL_SLOT=NULL_SLOT, SHIFT_MASK=2097151u, MAX_BYTE=2147483584u.
 
 #include "view_heap_layout.hlsli"
-cbuffer UserData : register(b0, space0) { uint4 ud[4]; };
+cbuffer UserData : register(b0, space0) { uint4 ud[5]; }; // ud[4].y: USER_ZERO (dword 17)
 
 SamplerComparisonState s0 : register(s0, space0);
 SamplerState           s1 : register(s1, space0);
@@ -124,10 +124,15 @@ struct PSOutput {
 PSOutput main(PSInput stage_input) {
     PSOutput stage_output = (PSOutput)0;
 
-    uint tbl_A   = ud[2].x;
-    uint tbl_B   = ud[2].y;
-    uint tbl_C   = ud[2].z;
-    uint mat_off = ud[3].z;
+    // NVIDIA (#2811): a pixel program drawn behind a mesh shader read stale root constants when it
+    // read them at fixed rows (another draw's material offset: the wrong alpha texture, foliage popping
+    // in and out). As the translation does, every row is read as row + USER_ZERO, a user-data dword the
+    // host sets to 0 on NVIDIA (interface `Other(266)`, dword 17 here), read itself at its fixed row.
+    uint user_zero = ud[4].y;
+    uint tbl_A   = ud[2u + user_zero].x;
+    uint tbl_B   = ud[2u + user_zero].y;
+    uint tbl_C   = ud[2u + user_zero].z;
+    uint mat_off = ud[3u + user_zero].z;
 
     RawView rv_A_ac0 = make_raw(table_entry(tbl_A, 0xac0u));
     RawView rv_B_1a0 = make_cbv(table_entry(tbl_B, 0x1a0u));

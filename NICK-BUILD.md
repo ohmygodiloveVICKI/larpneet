@@ -37,6 +37,19 @@ Built by `.github/workflows/build-nick.yml` on every push to this branch (releas
   (vodka#468: 16 x 16 blocks in RT local shadows on NVIDIA). Per-program cache keys: only these two
   programs translate again.
 
+### Foliage popping in and out on NVIDIA (#2811)
+- The hand-written graphics-stage replacements (16 pixel, 4 mesh; `shaders/replace/*.pixel.hlsl`,
+  `*.mesh.hlsl` and the includes they share) read their root constants at fixed rows. On NVIDIA such a
+  program reads stale constants (another draw's tables and material offset), and foliage pops in and
+  out. Skipping six of the pixel ones (`LARP_SHADER_REPLACE_SKIP`) cured it at a cost of 5-8% fps, and
+  left their hand-written mesh shaders feeding translated pixel programs (wrong shadows).
+- All 20 now read every row as row + `USER_ZERO`, as the translation does in every graphics stage:
+  the same values on every draw, so the picture is the replacement's own, and the optimized code stays.
+- `shader_replace.rs` (`READS_USER_ZERO`) uses each of the 20 only where the translation has
+  `USER_ZERO` at the dword the file reads (an NVIDIA host). On another vendor's GPU the translation
+  runs instead: correct, and slower than upstream's replacement there. This build is for NVIDIA.
+- A unit test holds every graphics-stage source to the rule (no row read at a fixed index).
+
 ### Ray tracing (A/B option)
 - `LARP_RT_FAST_BUILD_TLAS=trace` builds top-level acceleration structures with `PREFER_FAST_TRACE`
   (VODKA's default: a slower rebuild each frame for faster rays). Unset keeps LarpCeption's

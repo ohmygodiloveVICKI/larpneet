@@ -47,7 +47,7 @@ use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use larp_shader::emit::sites::{RTAS_VIEWS, SLOT_RT_COUNTS, SLOT_RTAS, USER_RTAS, is_rtas_slot};
 use larp_shader::emit::{
     HostShader, ROOT_CBV_SPACE, SAMPLER_SPACE, SLOT_SHIFTS, SLOT_STRIDES, SLOT_TABLES, StaticSampler, USER_DATA_SPACE,
-    USER_GROUP_BASE, UserData,
+    USER_GROUP_BASE, USER_ZERO, UserData,
 };
 use larp_shader::{Container, DxilProgram, FourCC, HwStage, NativeProgram, ResourceType, RootType, ShaderKind};
 
@@ -983,6 +983,99 @@ fn nvidia_shadow_policy(
     NvidiaShadowPolicy::UseO3
 }
 
+/// The hand-written graphics-stage replacements. Each reads its user-data rows as row + `USER_ZERO`
+/// (#2811: on NVIDIA a graphics-stage program read stale root constants at fixed rows; foliage popped
+/// in and out), as the translation does. With each, its stage and the user-data dword it reads
+/// `USER_ZERO` at: where the translation of that program puts it on an NVIDIA host (the dwords the
+/// host computes follow the program's own).
+const READS_USER_ZERO: &[(&str, &str, u32)] = &[
+    ("1cd9bc634417a981", "pixel", 15), // deferred_lighting_common.hlsli
+    ("78a7a69c077ecfdc", "pixel", 15), // deferred_lighting_common.hlsli
+    ("2d0cace65bc05bb2", "pixel", 15),
+    ("59b1ba494f18c894", "pixel", 15),
+    ("3084ebdc38f9b9ec", "pixel", 17), // alpha_cutout_depth_ps.hlsli
+    ("41a3abc010f0e04d", "pixel", 17), // alpha_cutout_depth_ps.hlsli
+    ("43fc2af1f70920f1", "pixel", 17),
+    ("47ec43235084505f", "pixel", 17),
+    ("b0e293b1b8fa5a77", "pixel", 17),
+    ("d9fcb8a4425fc59b", "pixel", 17),
+    ("64ea0f3428db6a24", "pixel", 17), // prop_foliage_gbuffer.hlsli
+    ("6539386abadf88c7", "pixel", 17), // prop_foliage_gbuffer.hlsli
+    ("456f02b52910aabc", "pixel", 10),
+    ("6318f669e4f17d65", "pixel", 10),
+    ("7c649c422f6208e4", "pixel", 10),
+    ("c3f65a5eb6b8cbb3", "pixel", 10),
+    ("5bd95fdec765c0d6", "mesh", 17), // ped_mesh_common.hlsli
+    ("f841ad74ec6e7367", "mesh", 17), // ped_mesh_common.hlsli
+    ("89a622617919c92a", "mesh", 17), // foliage_mesh_common.hlsli
+    ("adc5c689b0552cc2", "mesh", 17), // foliage_mesh_common.hlsli
+];
+
+/// Whether replacement `hash` of `stage` can be used with the translation's `user_data`: one of
+/// [`READS_USER_ZERO`] needs `USER_ZERO` at the very dword it reads (the host fills no other, and a
+/// file reading an unfilled dword as a row offset would read past its rows). Any other: yes.
+fn user_zero_where_read(hash: &str, stage: &str, user_data: &[UserData]) -> bool {
+    match READS_USER_ZERO.iter().find(|(h, s, _)| *h == hash && *s == stage) {
+        Some(&(_, _, dword)) => user_data.iter().any(|u| u.index == dword && u.root == RootType::Other(USER_ZERO)),
+        None => true,
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn replacements_reading_user_zero_need_it_where_they_read_it() {
+    let at = |index: u32, root: RootType| UserData { index, slot: 0, root, dword: 0 };
+    let nvidia = [at(8, RootType::Table), at(14, RootType::Constants), at(17, RootType::Other(USER_ZERO))];
+    let other_host = [at(8, RootType::Table), at(14, RootType::Constants)];
+    let moved = [at(8, RootType::Table), at(16, RootType::Other(USER_ZERO))];
+    assert!(user_zero_where_read("47ec43235084505f", "pixel", &nvidia));
+    assert!(!user_zero_where_read("47ec43235084505f", "pixel", &other_host));
+    assert!(!user_zero_where_read("47ec43235084505f", "pixel", &moved));
+    assert!(!user_zero_where_read("59b1ba494f18c894", "pixel", &nvidia), "it reads dword 15");
+    assert!(user_zero_where_read("59b1ba494f18c894", "pixel", &[at(15, RootType::Other(USER_ZERO))]));
+    assert!(user_zero_where_read("adc5c689b0552cc2", "mesh", &nvidia));
+    assert!(!user_zero_where_read("adc5c689b0552cc2", "mesh", &other_host));
+    // A replacement that does not read it (every compute one) is used on every host.
+    assert!(user_zero_where_read("191ecaed66eea3b1", "compute", &other_host));
+
+    // The list is every graphics-stage source, once, and each reads `USER_ZERO` at the dword it is
+    // listed with, declares exactly the dwords up to it, and reads no other row at a fixed index.
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../shaders/replace");
+    let mut sources: Vec<(String, String)> = std::fs::read_dir(&dir)
+        .unwrap()
+        .filter_map(|e| e.ok()?.file_name().into_string().ok())
+        .filter_map(|n| {
+            let mut parts = n.split('.');
+            let (hash, stage, kind) = (parts.next()?, parts.next()?, parts.next()?);
+            (kind == "hlsl" && stage != "compute" && parts.next().is_none()).then(|| (hash.to_owned(), stage.to_owned()))
+        })
+        .collect();
+    sources.sort();
+    let mut listed: Vec<(String, String)> =
+        READS_USER_ZERO.iter().map(|&(h, s, _)| (h.to_owned(), s.to_owned())).collect();
+    listed.sort();
+    assert_eq!(listed, sources, "READS_USER_ZERO lists every graphics-stage replacement source, once");
+    for &(hash, stage, dword) in READS_USER_ZERO {
+        let mut text = std::fs::read_to_string(dir.join(format!("{hash}.{stage}.hlsl"))).expect(hash);
+        if !text.contains("register(b0, space0)") {
+            let include = text
+                .lines()
+                .filter_map(|l| l.trim().strip_prefix("#include \"")?.strip_suffix('"'))
+                .find(|i| *i != "view_heap_layout.hlsli")
+                .unwrap_or_else(|| panic!("{hash}: its user data is declared in an include"));
+            text = std::fs::read_to_string(dir.join(include)).unwrap();
+        }
+        let code: String = text.lines().map(|l| l.split("//").next().unwrap_or("")).collect::<Vec<_>>().join("\n");
+        let zero = format!("ud[{}].{}", dword / 4, ["x", "y", "z", "w"][(dword % 4) as usize]);
+        assert!(code.contains(&format!("user_zero = {zero};")), "{hash}: reads USER_ZERO at {zero}");
+        assert!(code.contains(&format!("uint4 ud[{}];", dword / 4 + 1)), "{hash}: declares its dwords");
+        // Every other use of `ud[` is the declaration or a row + user_zero.
+        let uses = code.matches("ud[").count();
+        let moving = code.matches("u + user_zero]").count();
+        assert!(moving >= 1 && uses == moving + 2, "{hash}: {uses} uses of ud[, {moving} of them row + user_zero");
+    }
+}
+
 fn skipped_by_env(hash: &str) -> bool {
     static SKIP: OnceLock<Vec<String>> = OnceLock::new();
     let list = SKIP.get_or_init(|| {
@@ -1001,6 +1094,19 @@ fn skipped_by_env(hash: &str) -> bool {
 /// declares added to the interface. The file's path when it did.
 pub fn apply(hash: &str, stage: &str, host: &mut HostShader) -> Option<&'static Path> {
     if skipped_by_env(hash) {
+        return None;
+    }
+    if !user_zero_where_read(hash, stage, &host.user_data) {
+        static SAID: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+        let mut said = SAID.lock().unwrap_or_else(|e| e.into_inner());
+        if !said.iter().any(|h| h == hash) {
+            said.push(hash.to_owned());
+            tracing::info!(
+                hash,
+                "shader replacement not used: it reads USER_ZERO at a dword this translation does not put it at (not an \
+                 NVIDIA host, or another layout); the translation is used"
+            );
+        }
         return None;
     }
     // `f8425d3c03df62a0` is compiled with `-enable-16bit-types` (native SM 6.2 fp16);

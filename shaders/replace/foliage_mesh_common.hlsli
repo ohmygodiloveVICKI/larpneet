@@ -15,7 +15,7 @@
 #include "view_heap_layout.hlsli"
 cbuffer UserData : register(b0, space0)
 {
-    uint4 ud[4];
+    uint4 ud[5]; // ud[4].y: USER_ZERO (dword 17)
 };
 
 ByteAddressBuffer t_tables : register(t252, space1);
@@ -878,10 +878,15 @@ void main(
     out vertices MeshVert verts[128],
     out indices  uint3    tris[128])
 {
-    uint tabA      = ud[2].x;
-    uint tabB      = ud[2].y;
-    uint tabC      = ud[2].z;
-    uint packedCmd = ud[3].y;
+    // NVIDIA (#2811): a graphics-stage program (this one feeds the pixel programs) read stale root constants when it read them at
+    // fixed rows (another draw's tables and offsets: foliage popping in and out, wrong shadows). As the
+    // translation does in every graphics stage, each row is read as row + USER_ZERO, a user-data dword the
+    // host sets to 0 on NVIDIA (interface `Other(266)`, dword 17 here), read itself at its fixed row.
+    uint user_zero = ud[4].y;
+    uint tabA      = ud[2u + user_zero].x;
+    uint tabB      = ud[2u + user_zero].y;
+    uint tabC      = ud[2u + user_zero].z;
+    uint packedCmd = ud[3u + user_zero].y;
 
     uint gid       = groupId.x;
     uint packShift = packedCmd >> 29;

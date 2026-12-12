@@ -2,7 +2,8 @@
 // Runs in 20/33 Prologue windows (0.124 ms avg / 0.394 ms max).
 //
 // Interface (matches translation 1:1):
-// - b0, space0: UserData (16 dwords): ud[2].x = tab0, ud[2].z = flagBits, ud[3].y = hairInstIdx
+// - b0, space0: UserData (16 dwords): ud[2].x = tab0, ud[2].z = flagBits, ud[3].y = hairInstIdx,
+//   ud[3].w = USER_ZERO (NVIDIA; each row is read as row + it)
 // - t252, space1: descriptor table slot lists
 // - t253, space1: per-slot raw buffer view byte shifts
 // - Inputs: SV_Position (xyz), nointerpolation uint TEXCOORD0, float TEXCOORD6, SV_Barycentrics
@@ -16,7 +17,7 @@
 #include "view_heap_layout.hlsli"
 cbuffer UserData : register(b0, space0)
 {
-    uint4 ud[4];
+    uint4 ud[4]; // ud[3].w: USER_ZERO (dword 15)
 };
 
 ByteAddressBuffer t_tables : register(t252, space1);
@@ -56,9 +57,14 @@ struct PSIn
 
 uint2 main(PSIn inp) : SV_Target0
 {
-    const uint tab0        = ud[2].x;
-    const uint flagBits    = ud[2].z;
-    const uint hairInstIdx = ud[3].y;
+    // NVIDIA (#2811): a pixel program drawn behind a mesh shader read stale root constants when it read them at
+    // fixed rows (another draw's tables and offsets: foliage popping in and out, wrong shadows). As the
+    // translation does in every graphics stage, each row is read as row + USER_ZERO, a user-data dword the
+    // host sets to 0 on NVIDIA (interface `Other(266)`, dword 15 here), read itself at its fixed row.
+    const uint user_zero = ud[3].w;
+    const uint tab0        = ud[2u + user_zero].x;
+    const uint flagBits    = ud[2u + user_zero].z;
+    const uint hairInstIdx = ud[3u + user_zero].y;
 
     uint px = uint(inp.pos.x);
     uint py = uint(inp.pos.y);

@@ -3,9 +3,10 @@
 //   - 64ea0f3428db6a24.pixel.hlsl (FOLIAGE_JITTER_TABLE_B_OFF = 192u, FOLIAGE_CAM_CBV_TABLE_B_OFF = 320u)
 //
 // Interface (matches translation 1:1):
-// - b0, space0: UserData (16 dwords):
+// - b0, space0: UserData (20 dwords):
 //     ud[2].x = slot 0 table (A), ud[2].y = slot 1 table (B), ud[2].z = slot 2 table (C),
-//     ud[3].z = slot 4 Constants dword 1 (matByteOff).
+//     ud[3].z = slot 4 Constants dword 1 (matByteOff),
+//     ud[4].y = USER_ZERO (NVIDIA; each row is read as row + it).
 // - t252, space1: descriptor table slot lists
 // - t253, space1: per-slot raw buffer view byte shifts
 // - No static samplers (uses SamplerDescriptorHeap[82, 75, 67]).
@@ -28,7 +29,7 @@
 #include "view_heap_layout.hlsli"
 cbuffer UserData : register(b0, space0)
 {
-    uint4 ud[4];
+    uint4 ud[5]; // ud[4].y: USER_ZERO (dword 17)
 };
 
 ByteAddressBuffer t_tables : register(t252, space1);
@@ -120,10 +121,15 @@ struct PSOutput
 
 PSOutput main(PSInput inp)
 {
-    const uint tabA       = ud[2].x;
-    const uint tabB       = ud[2].y;
-    const uint tabC       = ud[2].z;
-    const uint matByteOff = ud[3].z;
+    // NVIDIA (#2811): a pixel program drawn behind a mesh shader read stale root constants when it read them at
+    // fixed rows (another draw's tables and offsets: foliage popping in and out, wrong shadows). As the
+    // translation does in every graphics stage, each row is read as row + USER_ZERO, a user-data dword the
+    // host sets to 0 on NVIDIA (interface `Other(266)`, dword 17 here), read itself at its fixed row.
+    const uint user_zero = ud[4].y;
+    const uint tabA       = ud[2u + user_zero].x;
+    const uint tabB       = ud[2u + user_zero].y;
+    const uint tabC       = ud[2u + user_zero].z;
+    const uint matByteOff = ud[3u + user_zero].z;
 
     const float2 uv = inp.tc0.xy;
     const float faceSign = (inp.isFrontFace != 0u) ? 1.0f : -1.0f;

@@ -128,7 +128,12 @@ float2 spvUnpackHalf2x16(uint value)
 
 void frag_main()
 {
-    uint4 _54 = ud[2];
+    // NVIDIA (#2811): a pixel program drawn behind a mesh shader read stale root constants when it read them at
+    // fixed rows (another draw's tables and offsets: foliage popping in and out, wrong shadows). As the
+    // translation does in every graphics stage, each row is read as row + USER_ZERO, a user-data dword the
+    // host sets to 0 on NVIDIA (interface `Other(266)`, dword 10 here), read itself at its fixed row.
+    uint user_zero = ud[2].z;
+    uint4 _54 = ud[2u + user_zero];
     uint _55 = _54.y;
     uint _57 = uint(gl_FragCoord.y);
     uint _58 = uint(gl_FragCoord.x);

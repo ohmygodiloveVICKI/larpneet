@@ -2,7 +2,8 @@
 // Paired with mesh shader a6a6702e5c2a8ba9 (MS_VS_TransformTerrainNormalTint).
 //
 // Interface (matches translation 1:1):
-// - b0, space0: UserData (16 dwords): ud[2].x = tabA, ud[2].y = tabB, ud[2].z = tabC, ud[3].z = matOff
+// - b0, space0: UserData (20 dwords): ud[2].x = tabA, ud[2].y = tabB, ud[2].z = tabC, ud[3].z = matOff,
+//   ud[4].y = USER_ZERO (NVIDIA; each row is read as row + it)
 // - t252, space1: descriptor table slot lists
 // - t253, space1: per-slot raw buffer view byte shifts
 // - SamplerDescriptorHeap[67] and SamplerDescriptorHeap[82]
@@ -22,7 +23,7 @@
 #include "view_heap_layout.hlsli"
 cbuffer UserData : register(b0, space0)
 {
-    uint4 ud[4];
+    uint4 ud[5]; // ud[4].y: USER_ZERO (dword 17)
 };
 
 ByteAddressBuffer t_tables : register(t252, space1);
@@ -86,10 +87,15 @@ struct PSOutput
 
 PSOutput main(PSInput input)
 {
-    const uint tabA   = ud[2].x;
-    const uint tabB   = ud[2].y;
-    const uint tabC   = ud[2].z;
-    const uint matOff = ud[3].z;
+    // NVIDIA (#2811): a pixel program drawn behind a mesh shader read stale root constants when it read them at
+    // fixed rows (another draw's tables and offsets: foliage popping in and out, wrong shadows). As the
+    // translation does in every graphics stage, each row is read as row + USER_ZERO, a user-data dword the
+    // host sets to 0 on NVIDIA (interface `Other(266)`, dword 17 here), read itself at its fixed row.
+    const uint user_zero = ud[4].y;
+    const uint tabA   = ud[2u + user_zero].x;
+    const uint tabB   = ud[2u + user_zero].y;
+    const uint tabC   = ud[2u + user_zero].z;
+    const uint matOff = ud[3u + user_zero].z;
 
     // 1. Temporal Interleaved Gradient Noise + LOD dither discard #1.
     uint frameBase;

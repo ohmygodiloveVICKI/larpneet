@@ -38,7 +38,7 @@ jobs:
       - name: Unit tests for this build's changes
         shell: cmd
         run: |
-          cargo test -p larp-gpu --lib --locked -- sampler:: tlas_preference opt_out_flags copy_memo texture_at_cache hitch_ms > test-log.txt 2>&1
+          cargo test -p larp-gpu --lib --locked -- sampler:: tlas_preference opt_out_flags copy_memo texture_at_cache hitch_ms user_zero > test-log.txt 2>&1
           if errorlevel 1 goto done
           cargo test -p larp-hle --lib --locked -- audio:: apu:: dsp:: waits:: >> test-log.txt 2>&1
           if errorlevel 1 goto done
@@ -80,6 +80,23 @@ jobs:
           "replacement shaders: $((Get-ChildItem $sr -File -Recurse).Count) files"
           Compress-Archive -Path "$sr/*" -DestinationPath shader-replace.zip -Force
 
+      # For reading how the graphics-stage replacements load their user data (row + USER_ZERO, #2811):
+      # the listings of the very containers the build made.
+      - name: Disassemble the graphics-stage replacements
+        if: always()
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $dxc = Get-ChildItem 'C:\Program Files (x86)\Windows Kits\10\bin\*\x64\dxc.exe' | Sort-Object FullName | Select-Object -Last 1
+          "dxc: $($dxc.FullName)"
+          New-Item -ItemType Directory -Force dis | Out-Null
+          $made = Get-ChildItem 'target/shader-replace/*.dxil' | Where-Object { $_.Name -match '\.(pixel|mesh|vertex)\.dxil$' }
+          "graphics-stage containers: $($made.Count)"
+          foreach ($f in $made) {
+            & $dxc.FullName -nologo -dumpbin $f.FullName -Fc "dis/$($f.BaseName).txt" 2>&1 | Out-File "dis/$($f.BaseName).log"
+          }
+          Compress-Archive -Path 'dis/*' -DestinationPath user-zero-disassembly.zip -Force
+
       - name: Publish (exe, hash and build log)
         if: always()
         uses: softprops/action-gh-release@v2
@@ -91,6 +108,7 @@ jobs:
             target/x86_64-pc-windows-msvc/release/larp.exe
             larp.exe.sha256
             shader-replace.zip
+            user-zero-disassembly.zip
             build-log.txt
             test-log.txt
           fail_on_unmatched_files: false

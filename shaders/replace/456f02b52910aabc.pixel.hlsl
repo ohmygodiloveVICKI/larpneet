@@ -3,7 +3,8 @@
 // into R16G16B16A16_FLOAT with SRC_ALPHA / INV_SRC_ALPHA RGB blend (write mask 0x7), no depth.
 //
 // Interface (matches translation 1:1):
-// - b0, space0: UserData (12 dwords): ud[2].x = slot 0 table (A), ud[2].y = slot 1 table (B)
+// - b0, space0: UserData (12 dwords): ud[2].x = slot 0 table (A), ud[2].y = slot 1 table (B),
+//   ud[2].z = USER_ZERO (NVIDIA; each row is read as row + it)
 // - t252, space1: descriptor table slot lists
 // - t253, space1: per-slot raw buffer view byte shifts
 // - s0 (linear clamp), s1 (point clamp), s2 (trilinear clamp), space0
@@ -22,7 +23,7 @@
 #include "view_heap_layout.hlsli"
 cbuffer UserData : register(b0, space0)
 {
-    uint4 ud[3];
+    uint4 ud[3]; // ud[2].z: USER_ZERO (dword 10)
 };
 
 ByteAddressBuffer t_tables : register(t252, space1);
@@ -75,8 +76,13 @@ struct PSInput
 
 float4 main(PSInput input) : SV_Target0
 {
-    const uint tabA = ud[2].x;
-    const uint tabB = ud[2].y;
+    // NVIDIA (#2811): a pixel program drawn behind a mesh shader read stale root constants when it read them at
+    // fixed rows (another draw's tables and offsets: foliage popping in and out, wrong shadows). As the
+    // translation does in every graphics stage, each row is read as row + USER_ZERO, a user-data dword the
+    // host sets to 0 on NVIDIA (interface `Other(266)`, dword 10 here), read itself at its fixed row.
+    const uint user_zero = ud[2].z;
+    const uint tabA = ud[2u + user_zero].x;
+    const uint tabB = ud[2u + user_zero].y;
     const float2 uv = input.uv;
 
     // Sample pre-pass CoC texture (table B + 0x60, s0 linear clamp).

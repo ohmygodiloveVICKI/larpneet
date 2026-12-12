@@ -64,7 +64,24 @@ reads each binding.
 cbuffer UserData : register(b0, space0) { uint4 ud[N / 4]; }   // N: the "dwords" of the interface
 ```
 
-Root constants, `N` dwords (a multiple of 4); declare no more. Dword `i` is the console's user-data dword
+Root constants, `N` dwords (a multiple of 4); declare no more.
+
+A graphics-stage replacement (pixel, mesh, vertex) reads no row at a fixed index (#2811: on NVIDIA such a
+program read stale root constants, another draw's tables and offsets, and foliage popped in and out). As
+the translation does, it reads the `Other(266)` dword (`USER_ZERO`, which the host sets to 0) at its
+fixed row and every other row as row + that:
+
+```hlsl
+uint user_zero = ud[4].y;               // Other(266) at dword 17 of this program's interface
+uint table_a   = ud[2u + user_zero].x;  // dword 8
+```
+
+Its `N` is then an NVIDIA host's, and its hash, stage and `USER_ZERO` dword are listed in
+`READS_USER_ZERO` (`crates/larp-gpu/src/shader_replace.rs`): where the translation has no `USER_ZERO` at
+that dword (another vendor's GPU) the replacement is not used and the translation runs. A test holds every
+graphics-stage source to this.
+
+Dword `i` is the console's user-data dword
 `i` (`i + 16` for a program with a spilled user-data table, the structure builder's; `emit/lower.rs`
 `user_first`); the dwords the host computes follow the program's own. The interface lists, for each dword
 the program reads, the title's root parameter, its type and the dword within it:
@@ -77,6 +94,7 @@ the program reads, the title's root parameter, its type and the dword within it:
 | `Other(257)`, `Other(258)` | low and high 32 bits of the title address of the buffer view at that dword of that table |
 | `Other(259)` | the bytes (0 to 15) the raw view bound for that root view begins before the title's address: add it to every byte offset through that view |
 | `Other(260)` | the first thread group in x of this part of a dispatch: a 1-D dispatch of more than 65,535 groups runs in parts; add it to `SV_GroupID.x` |
+| `Other(266)` | `USER_ZERO`: 0, on an NVIDIA host, in a graphics-stage program. Read it at its fixed row and read every other row as row + it (below) |
 | `Other(261)` + k | not read: names the structure view whose host top level is bound at `t<248+k>` (a substituted walk's, or a declared one: "Ray tracing") |
 
 A dword not in the list is not filled. Constant numbers: `larp_shader::emit::USER_*`,

@@ -4,8 +4,9 @@
 //                               per-decal UV channel selection via decal[+96], TEXCOORD18.zw = UV3)
 //
 // Interface (matches translated DXIL 1:1):
-// - b0, space0: UserData (16 dwords):
-//     ud[2].x = tab0, ud[2].y = tab1, ud[3].y = meshletParam (bit 28: indirect meshlet list)
+// - b0, space0: UserData (20 dwords):
+//     ud[2].x = tab0, ud[2].y = tab1, ud[3].y = meshletParam (bit 28: indirect meshlet list),
+//     ud[4].y = USER_ZERO (NVIDIA; each row is read as row + it)
 // - t252, space1: descriptor table slot lists
 // - t253, space1: per-slot raw buffer view byte shifts
 // - t3,   space1: vertex buffer raw SRV
@@ -25,7 +26,7 @@
 #include "view_heap_layout.hlsli"
 cbuffer UserData : register(b0, space0)
 {
-    uint4 ud[4];
+    uint4 ud[5]; // ud[4].y: USER_ZERO (dword 17)
 };
 
 ByteAddressBuffer t_tables : register(t252, space1);
@@ -237,9 +238,14 @@ void main(
     out vertices VertexOut verts[128],
     out indices uint3 tris[128])
 {
-    const uint tab0         = ud[2].x;
-    const uint tab1         = ud[2].y;
-    const uint meshletParam = ud[3].y;
+    // NVIDIA (#2811): a graphics-stage program (this one feeds the pixel programs) read stale root constants when it read them at
+    // fixed rows (another draw's tables and offsets: foliage popping in and out, wrong shadows). As the
+    // translation does in every graphics stage, each row is read as row + USER_ZERO, a user-data dword the
+    // host sets to 0 on NVIDIA (interface `Other(266)`, dword 17 here), read itself at its fixed row.
+    const uint user_zero = ud[4].y;
+    const uint tab0         = ud[2u + user_zero].x;
+    const uint tab1         = ud[2u + user_zero].y;
+    const uint meshletParam = ud[3u + user_zero].y;
     const uint gid          = groupId.x;
 
     uint meshletBase;
