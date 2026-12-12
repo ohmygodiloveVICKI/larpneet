@@ -47,7 +47,11 @@ jobs:
       - name: Backend tests
         shell: cmd
         working-directory: launcher/src-tauri
-        run: cargo test --locked > ..\..\launcher-test-log.txt 2>&1 & type ..\..\launcher-test-log.txt & findstr /C:"test result: ok" ..\..\launcher-test-log.txt
+        run: |
+          cargo test --locked > ..\..\launcher-test-log.txt 2>&1
+          set TEST_EXIT=%ERRORLEVEL%
+          type ..\..\launcher-test-log.txt
+          exit /b %TEST_EXIT%
 
       - name: Build
         shell: cmd
