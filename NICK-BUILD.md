@@ -29,6 +29,14 @@ Built by `.github/workflows/build-nick.yml` on every push to this branch (releas
 - `play.log` names each kind of sampler the title asks for once per run (`sampler: first of this
   kind`): the filter and anisotropy the title chose, and what the host made of it.
 
+### Visual fixes from recompdev/tequila v0.2.0
+- `shaders/replace/96ccb14ef981fd85.compute.hlsl`: the pre-branch ballot reused at both denoise
+  record counts (larp#3958; the other three local-shadow replacements already had it). Fixes 8 px
+  grainy columns in RT local shadows.
+- `by_hash/whole.rs` + `idle_lds_reads.rs`: `WaveWide` for 0x2620618869072a85 and 0xeb9a057a81d18c42
+  (vodka#468: 16 x 16 blocks in RT local shadows on NVIDIA). Per-program cache keys: only these two
+  programs translate again.
+
 ### Ray tracing (A/B option)
 - `LARP_RT_FAST_BUILD_TLAS=trace` builds top-level acceleration structures with `PREFER_FAST_TRACE`
   (VODKA's default: a slower rebuild each frame for faster rays). Unset keeps LarpCeption's

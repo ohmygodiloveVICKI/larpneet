@@ -68,4 +68,8 @@
     0xbad01f53f53248e5, // plane-shot
     0x34992f2b65a789a5, // TemporalResolve1_Alpha
     0x67353810417f6c19, // CS_CalcRTClassificationListCounts
+    // - CS_TraceShadowRays_ScreenSpaceOnlyFullRes (whole.rs, WaveWide; from recompdev/tequila
+    //   v0.2.0): the read of LDS[0] at 0x6324, whose address v1 is set to 0 at 0x631c under the
+    //   EXEC of 0x6318 only.
+    0xeb9a057a81d18c42, // CS_TraceShadowRays_ScreenSpaceOnlyFullRes
 ]
