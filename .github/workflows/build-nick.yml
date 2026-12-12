@@ -39,6 +39,9 @@ jobs:
         shell: cmd
         run: |
           cargo test -p larp-gpu --lib --locked -- sampler:: tlas_preference opt_out_flags copy_memo texture_at_cache > test-log.txt 2>&1
+          if errorlevel 1 goto done
+          cargo test -p larp-hle --lib --locked -- audio:: apu:: dsp:: waits:: >> test-log.txt 2>&1
+          :done
           set TEST_EXIT=%ERRORLEVEL%
           type test-log.txt
           exit /b %TEST_EXIT%
