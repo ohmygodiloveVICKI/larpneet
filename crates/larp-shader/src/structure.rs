@@ -101,6 +101,8 @@ pub struct Bools {
     forced: Map<Bool, (u32, u32)>,
     forced_pool: Vec<(u32, bool)>,
     overflow: bool,
+    /// Nodes the table may hold: [`MAX_NODES`], or what [`structure_sized`] asked for.
+    limit: usize,
 }
 
 /// The tables below have small integer keys; SipHash dominated run time.
@@ -137,6 +139,11 @@ impl Hasher for Fx {
 
 const TERMINAL: u32 = u32::MAX;
 const MAX_NODES: usize = 1 << 21;
+/// For [`structure_sized`]: nodes per pair of blocks. The ray-query sites' checks of
+/// `CS_TraceShadowRays_FullAdaptive` (`emit::sites`, 4 walks and their bodies in 1448 blocks)
+/// build about 4.65 per pair (9.7 million nodes); 8 leaves room for that, and a table only
+/// grows as far as its conditions need.
+const NODES_PER_BLOCK_PAIR: usize = 8;
 const FORCED_NONE: (u32, u32) = (u32::MAX, 0);
 const MAX_FORCED: usize = 1 << 24;
 /// Case splits [`Bools::meet`] makes before it gives up.
@@ -187,6 +194,7 @@ impl Bools {
             forced: Map::default(),
             forced_pool: Vec::new(),
             overflow: false,
+            limit: MAX_NODES,
         }
     }
 
@@ -230,6 +238,7 @@ impl Bools {
             forced: Map::default(),
             forced_pool: Vec::new(),
             overflow: self.overflow,
+            limit: self.limit,
         }
     }
 
@@ -325,7 +334,7 @@ impl Bools {
             }
             cur = self.next[cur as usize];
         }
-        if self.nodes.len() >= MAX_NODES {
+        if self.nodes.len() >= self.limit {
             // The caller fails once it sees `overflow`.
             self.overflow = true;
             return Bool::FALSE;
@@ -855,8 +864,22 @@ pub fn structure(program: &Program) -> Result<Structured, ShaderError> {
 /// run as two host waves, which exchange that decision and can then meet (a group barrier)
 /// inside the branch.
 pub fn structure_wide(program: &Program, wide: &HashSet<usize>) -> Result<Structured, ShaderError> {
+    structure_in(program, wide, MAX_NODES)
+}
+
+/// [`structure`], with the table's node budget grown with the program's block pairs
+/// ([`NODES_PER_BLOCK_PAIR`]): the ray-query sites' checks (`emit::sites`) build many
+/// nodes on the largest programs.
+pub(crate) fn structure_sized(program: &Program) -> Result<Structured, ShaderError> {
+    let n = program.blocks.len();
+    let nodes = MAX_NODES.max(n.saturating_mul(n).saturating_mul(NODES_PER_BLOCK_PAIR));
+    structure_in(program, &HashSet::new(), nodes)
+}
+
+fn structure_in(program: &Program, wide: &HashSet<usize>, nodes: usize) -> Result<Structured, ShaderError> {
     let _zone = larp_tracy::zone!("shader: structurise");
     let mut l = Lanes::new(program)?;
+    l.b.limit = nodes;
     l.wide = wide.clone();
     for &b in wide {
         if let Some(slot) = l.wide_bits.get_mut(b) {
