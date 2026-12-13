@@ -2648,6 +2648,53 @@ fn root_view(list: &HostList, memo: &mut Memo, address: u64, size: u64) -> Optio
     Some(gpu)
 }
 
+/// The pixel program of the mirror reflection's temporal resolve (drawn with
+/// vertex program `c7d964d1a144ce3d` into the mirror's two history targets
+/// in turn).
+const MIRROR_RESOLVE: &str = "77f4be0b85760239";
+
+/// The constants that program is given when the title binds it the null
+/// constant view at its table 1 +192, as it does here in every frame of every
+/// upscaler mode. The program reads from them:
+/// - +0, four floats, and +16, one: the weights of its five samples of the
+///   mirror's lit picture (above, left, centre, right; below), whose sum is
+///   the picture it blends with its history;
+/// - +32, two floats: the least weight of the history (one for a mirror
+///   surface's material, one for any other).
+///
+/// All zero, the filtered picture is zero and each frame writes the history
+/// scaled down, so the mirror fades to black but for the pixels whose history
+/// is refused (edges, what moved). With the centre sample's weight alone the
+/// picture is the lit one; the history's least weight stays zero, which
+/// leaves its weight to the program's own measure.
+static MIRROR_RESOLVE_DEFAULTS: [f32; 12] = [0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
+
+/// Whether `pipeline`'s pixel program is [`MIRROR_RESOLVE`] and its defaults
+/// are on (`LARP_MIRROR_RESOLVE_DEFAULTS`, on; `0` leaves the null view).
+/// The last pipeline asked about is kept per thread: a list asks for each
+/// null constant view it binds.
+fn mirror_resolve(pipeline: usize) -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    thread_local! {
+        static LAST: std::cell::Cell<(usize, bool)> = const { std::cell::Cell::new((0, false)) };
+    }
+    if pipeline == 0
+        || !*ON.get_or_init(|| !std::env::var("LARP_MIRROR_RESOLVE_DEFAULTS").is_ok_and(|v| matches!(v.trim(), "0" | "off")))
+    {
+        return false;
+    }
+    LAST.with(|last| {
+        let (was, is) = last.get();
+        if was == pipeline {
+            return is;
+        }
+        let is = crate::pipeline::host_pipeline(pipeline as This)
+            .is_some_and(|p| p.stages.iter().any(|s| s.shader.stage == "pixel" && s.shader.hash == MIRROR_RESOLVE));
+        last.set((pipeline, is));
+        is
+    })
+}
+
 /// Allocates a single dynamic descriptor slot from a list's batched reserve.
 fn take_single(
     singles: &mut (usize, Vec<u32>),
@@ -7415,6 +7462,15 @@ impl State {
             // the shader reads it through. (A raw view of its scratch would
             // hold no fewer than four bytes, which no fill writes.)
             Some(View::Constant(address, size)) if address == 0 || size == 0 => {
+                // The mirror's temporal resolve with no constants bound: its
+                // five filter weights read as zeros and the mirror's picture
+                // fades to black (`mirror_resolve_defaults`).
+                if mirror_resolve(self.pipeline)
+                    && let Some(index) = self.mirror_resolve_defaults(list, heap_key, host)
+                {
+                    count(constant_kind);
+                    return constants(index);
+                }
                 let index = self.null_constants(heap_key, host)?;
                 count(constant_kind);
                 #[cfg(feature = "diagnostics")]
@@ -7596,6 +7652,44 @@ impl State {
         let index = self.single(heap_key, host)?;
         host.null_raw_at(index);
         self.list_views.insert((heap_key, 0), index);
+        Some(index)
+    }
+
+    /// A slot of the list's own that reads [`MIRROR_RESOLVE_DEFAULTS`] as a
+    /// raw view, from the list's scratch memory: what the mirror's temporal
+    /// resolve reads its constants through when the title binds it the null
+    /// constant view. None without scratch memory or a slot (the null view is
+    /// used, as before).
+    fn mirror_resolve_defaults(
+        &mut self,
+        list: &HostList,
+        heap_key: usize,
+        host: &crate::descriptor::host::HostHeap,
+    ) -> Option<u32> {
+        // Kept in `list_views` under a chunk no scratch chunk has (the null
+        // constants' is 0).
+        const KEY: usize = usize::MAX;
+        if let Some(&index) = self.list_views.get(&(heap_key, KEY)) {
+            return Some(index);
+        }
+        let bytes = MIRROR_RESOLVE_DEFAULTS.len() * 4;
+        let (buffer, offset, _, to) = list.scratch_view(bytes as u64)?;
+        // SAFETY: 256 bytes of the list's scratch memory (a scratch view is
+        // of whole 256 bytes), which it holds until its reset.
+        unsafe {
+            std::ptr::write_bytes(to, 0, 256);
+            std::ptr::copy_nonoverlapping(MIRROR_RESOLVE_DEFAULTS.as_ptr().cast::<u8>(), to, bytes);
+        }
+        let index = self.single(heap_key, host)?;
+        host.raw_at(index, &buffer, offset, 256);
+        self.list_views.insert((heap_key, KEY), index);
+        static SAID: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        if !SAID.swap(true, Ordering::Relaxed) {
+            tracing::info!(
+                "mirror reflection: its temporal resolve (pixel {MIRROR_RESOLVE}) is bound no constants; it is given \
+                 the centre sample's weight (LARP_MIRROR_RESOLVE_DEFAULTS=0 leaves them zero)"
+            );
+        }
         Some(index)
     }
 

@@ -50,6 +50,19 @@ Built by `.github/workflows/build-nick.yml` on every push to this branch (releas
   runs instead: correct, and slower than upstream's replacement there. This build is for NVIDIA.
 - A unit test holds every graphics-stage source to the rule (no row read at a fixed index).
 
+### Mirror reflections nearly black
+- The mirror reflection's temporal resolve (pixel `77f4be0b85760239`, vertex `c7d964d1a144ce3d`, drawn
+  into the mirror's two history targets in turn) is bound the title's shared null constant view
+  (address 0, size 0) where it reads its five sample weights and the history's least weight. Read as
+  zeros, each frame writes the history scaled down and the mirror fades to black but for edges and
+  what moved. Seen with every upscaler mode, with replacements off, and in the upstream release.
+- `crates/larp-gpu/src/draw.rs` (`mirror_resolve`, `mirror_resolve_defaults`,
+  `MIRROR_RESOLVE_DEFAULTS`): for that pixel program alone, a null constant view reads a block with
+  the centre sample's weight 1 from the list's scratch memory. The lit mirror picture then goes
+  through at its own brightness. `LARP_MIRROR_RESOLVE_DEFAULTS=0` leaves the zeros.
+- Why the title binds the null view here is not known, so the weights are a stand-in and not the
+  console's own values.
+
 ### Ray tracing (A/B option)
 - `LARP_RT_FAST_BUILD_TLAS=trace` builds top-level acceleration structures with `PREFER_FAST_TRACE`
   (VODKA's default: a slower rebuild each frame for faster rays). Unset keeps LarpCeption's
