@@ -43,6 +43,8 @@ jobs:
           cargo test -p larp-hle --lib --locked -- audio:: apu:: dsp:: waits:: >> test-log.txt 2>&1
           if errorlevel 1 goto done
           cargo test -p larp-shader --lib --locked -- by_hash >> test-log.txt 2>&1
+          if errorlevel 1 goto done
+          cargo test -p larp --no-default-features --locked -- rt_tuning >> test-log.txt 2>&1
           :done
           set TEST_EXIT=%ERRORLEVEL%
           type test-log.txt

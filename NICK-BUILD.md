@@ -68,6 +68,25 @@ Built by `.github/workflows/build-nick.yml` on every push to this branch (releas
   (VODKA's default: a slower rebuild each frame for faster rays). Unset keeps LarpCeption's
   `PREFER_FAST_BUILD`; `0` keeps the title's own flags. Which is faster depends on the GPU.
 
+### Ray-traced reflections: the title's denoiser tuning (`LARP_RT_ULTRA`)
+- `apps/larp/src/rt_tuning.rs`: `LARP_RT_ULTRA=crisp|raw` (unset: off) writes the title's own
+  reflection-denoiser globals every frame (end of the in-game tick and the render thread's frame
+  begin; the title's time cycle and reflection reset write some of them again).
+  `crisp`: denoiser on, 2 spatial passes (the image has 4), sample caps 2 (16), shorter temporal ramp,
+  higher least history blend: sharper reflections with more grain. `raw`: denoiser off, one sample
+  (input for a ray reconstruction pass; grainy without one). Both raise the least roughness and scale
+  the trace distances by `LARP_RT_ULTRA_TRACE` (1 to 4, default 1.5; 1 keeps the title's).
+- The map of these globals is sov87's larp-rt-ultra 2.0.0 (GPL-3.0-or-later), as larp frontier's
+  `crates/larp-hle/src/rtultra.rs` uses it. The addresses are of the retail 1.0.2.1 Series build
+  (BLAKE3 `b99f876b74d4a77f...`) alone: on another build, or if the values whose retail contents are
+  known differ at start, nothing is written.
+- Reflections only. That project's global illumination values, its ultra tier row and its three
+  fixes for that row are not here.
+- `LARP_RT_ULTRA_AB=<seconds>` (10 to 600; a measurement, not a way to play): the values change by
+  themselves every that many seconds (the title's own / the preset with the title's trace distances /
+  the preset as asked for) and a `reflection tuning A/B:` line gives the fps of each turn. The
+  "so far" figures in that line include loading and menus.
+
 ### Measuring
 - `LARP_HITCH_MS` (default 60, `0` off): a `hitch:` line in `play.log` the moment two presents are that
   far apart, with the pipelines being made then.

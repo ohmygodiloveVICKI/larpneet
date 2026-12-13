@@ -1337,6 +1337,7 @@ extern "system" fn ingame_ticking(state: usize) -> usize {
     larp_hle::reflex::tick_begin();
     let result = original(state);
     larp_hle::reflex::tick_end();
+    crate::rt_tuning::frame();
     result
 }
 
@@ -1354,6 +1355,7 @@ extern "system" fn frame_token_posting(token: u64) -> u64 {
     larp_hle::reflex::frame_posted(token);
     larp_hle::dlss::render_frame_begins();
     crate::hud_virtual::frame_begins();
+    crate::rt_tuning::render_frame();
     original(token)
 }
 

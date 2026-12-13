@@ -25,6 +25,7 @@ mod shader;
 mod subrender;
 mod translate;
 mod vehfree;
+mod rt_tuning;
 mod weather;
 mod ziplogs;
 
